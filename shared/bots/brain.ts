@@ -1,0 +1,519 @@
+// Behaviour of one bot while walking around: what it notices and what it does.
+// A brain only ever looks at what its own player could see.
+import type { Game } from '../game';
+import type { GameEvent, Player, TaskInst, Body, SabotageKind } from '../types';
+import { BUTTON, DOOR_ROOMS, FIX_STATIONS, ROOMS, STATIONS, VENTS, TILE, placeAt, roomAt, roomCenter, taskType, vent, type Station } from '../map';
+import { KILL_RANGE, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../constants';
+import type { Point } from '../nav';
+import { Memory, SKILLS, TRAITS, type Skill, type Trait } from './memory';
+import { Social } from './social';
+
+export type Goal =
+  | { g: 'idle'; until: number }
+  | { g: 'task'; uid: number; x: number; y: number; until: number }
+  | { g: 'fake'; st: Station; until: number }
+  | { g: 'walk'; x: number; y: number; why: 'patrol' | 'button' | 'escape' | 'seek' }
+  | { g: 'fix'; station: string; until: number }
+  | { g: 'follow'; target: number; until: number }
+  | { g: 'vent'; vent: string; stage: number; until: number };
+
+export class Brain {
+  mem = new Memory();
+  social: Social;
+  skill: Skill;
+  trait: Trait;
+  goal: Goal | null = null;
+  protected path: Point[] = [];
+  protected pathTarget: Point | null = null;
+  protected stuckFor = 0;
+  private lastPos = { x: 0, y: 0 };
+  private seeTimer: number;
+  private thinkTimer: number;
+  private bodyNoticed = new Map<number, number>();  // body id -> time to react
+  private watching = new Map<number, { st: string; t0: number; progress: number }>();
+  urgent: { suspect: number; at: number } | null = null;
+  visible: Player[] = [];
+  protected killAt = 0;
+  lastKill: { t: number; room: string; victim: number; x: number; y: number } | null = null;
+  private sabTimer = 4;
+  private ignoreBodies = new Set<number>();
+  private fixChoice: number | null = null;
+  wantsButton = false;
+  private huntFrom = 0;
+
+  constructor(public game: Game, public id: number) {
+    this.skill = SKILLS[game.settings.difficulty];
+    this.trait = TRAITS[this.me.personality];
+    this.social = new Social(this);
+    this.seeTimer = game.rng.range(0, 0.2);
+    this.thinkTimer = game.rng.range(0, 0.25);
+  }
+
+  get me(): Player { return this.game.player(this.id)!; }
+  get rng() { return this.game.rng; }
+  get isImp() { return this.me.role === 'imp'; }
+  partners(): number[] { return this.isImp ? this.game.players.filter((p) => p.role === 'imp' && p.id !== this.id).map((p) => p.id) : []; }
+  protected reaction() { return this.rng.range(this.skill.react[0], this.skill.react[1]); }
+
+  update(dt: number) {
+    const g = this.game;
+    if (g.phase !== 'play') return;
+    const me = this.me;
+    this.seeTimer -= dt;
+    if (this.seeTimer <= 0) { this.seeTimer += 0.2; if (me.alive) this.perceive(0.2); }
+    this.thinkTimer -= dt;
+    if (this.thinkTimer <= 0) { this.thinkTimer += 0.25; this.think(); }
+    this.act(dt);
+  }
+
+  // ---------------------------------------------------------------- perception
+
+  protected perceive(dt: number) {
+    const g = this.game, me = this.me, now = g.time;
+    this.mem.logSelf(roomAt(me.x, me.y), now);
+    this.visible = g.players.filter((p) => p.id !== me.id && p.alive && !p.left && g.canSee(me, p));
+    for (const p of this.visible) {
+      const others = this.visible.filter((q) => q.id !== p.id && Math.hypot(q.x - p.x, q.y - p.y) < 170).map((q) => q.id);
+      const dist = Math.hypot(p.x - me.x, p.y - me.y);
+      if (dist < 170) others.push(me.id);
+      this.mem.see(p.id, placeAt(p.x, p.y).room, now, p.x, p.y, others);
+      if (dist < 190 && !this.isImp) this.mem.together.set(p.id, Math.min(30, (this.mem.together.get(p.id) ?? 0) + dt));
+      if (this.skill.watchTasks && !this.isImp) this.watchTask(p);
+    }
+    for (const b of g.bodies) {
+      if (this.bodyNoticed.has(b.id) || !g.canSeePoint(me, b.x, b.y)) continue;
+      this.bodyNoticed.set(b.id, now + this.reaction());
+      if (!this.isImp) this.analyseScene(b);
+    }
+  }
+
+  private watchTask(p: Player) {
+    const g = this.game;
+    const st = !p.moving ? STATIONS.find((s) => Math.hypot(s.x - p.x, s.y - p.y) < USE_RANGE) : undefined;
+    const w = this.watching.get(p.id);
+    if (st && !w) this.watching.set(p.id, { st: st.id, t0: g.time, progress: g.progress() });
+    else if (!st && w) {
+      this.watching.delete(p.id);
+      const dur = g.time - w.t0;
+      if (dur < 2.5 || dur > 20 || g.sabotage?.kind === 'comms' || st === undefined && !p.moving) return;
+      if (g.progress() <= w.progress + 1e-6) this.mem.add(p.id, 'fake_task', 0.7, g.time, g.stats.meetings, placeAt(p.x, p.y).room);
+      else this.mem.add(p.id, 'fake_task', -0.25, g.time, g.stats.meetings);
+    }
+  }
+
+  private analyseScene(b: Body) {
+    const g = this.game, now = g.time, m = g.stats.meetings;
+    const room = b.room;
+    for (const p of g.players) {
+      if (p.id === this.id || p.id === b.id || !p.alive) continue;
+      const seen = this.mem.lastSeen(p.id);
+      if (!seen || now - seen.t1 > 10) continue;
+      const near = Math.hypot(seen.x - b.x, seen.y - b.y);
+      if (now - seen.t1 < 0.5 && near < 190) this.mem.add(p.id, 'near_body', 2.1, now, m, room);
+      else if (seen.room === room || near < 320) this.mem.add(p.id, 'left_room', 1.4, now, m, room);
+    }
+  }
+
+  onEvent(e: GameEvent): void {
+    const g = this.game, me = this.me, m = g.stats.meetings;
+    switch (e.type) {
+      case 'kill':
+        if (e.killer === this.id) {
+          this.lastKill = { t: g.time, room: placeAt(e.x, e.y).room, victim: e.victim, x: e.x, y: e.y };
+          this.ignoreBodies.add(e.victim);
+          this.planEscape();
+        } else if (e.victim !== this.id && me.alive && !this.isImp) {
+          this.mem.add(e.killer, 'kill', 14, g.time, m, placeAt(e.x, e.y).room);
+          this.social.witnessed('kill', e.killer, placeAt(e.x, e.y).room, e.victim);
+          this.urgent = { suspect: e.killer, at: g.time + this.reaction() };
+          this.goal = null;
+        }
+        break;
+      case 'vent':
+        if (e.who !== this.id && me.alive && !this.isImp) {
+          this.mem.add(e.who, 'vent', 11, g.time, m, placeAt(e.x, e.y).room);
+          this.social.witnessed('vent', e.who, placeAt(e.x, e.y).room);
+          this.urgent = { suspect: e.who, at: g.time + this.reaction() };
+        }
+        break;
+      case 'scan':
+        if (e.who !== this.id && me.alive) this.mem.cleared.add(e.who);
+        break;
+      case 'meeting':
+        this.goal = null;
+        this.path = [];
+        this.urgent = null;
+        this.wantsButton = false;
+        this.watching.clear();
+        this.social.begin(e.caller, e.reason, e.bodyId, e.bodyRoom);
+        this.bodyNoticed.clear();
+        break;
+      case 'eject':
+        this.social.afterEject(e.id, e.role);
+        this.lastKill = null;
+        break;
+      case 'sabotage':
+        this.fixChoice = null;
+        if (this.goal?.g !== 'vent') this.goal = null;
+        break;
+      case 'doors':
+        this.pathTarget = null;
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- decisions
+
+  protected think() {
+    const g = this.game, me = this.me;
+    if (me.vent && this.goal?.g !== 'vent') this.goal = { g: 'vent', vent: me.vent, stage: 2, until: g.time + 2 };
+    if (!me.alive) {
+      if (this.isImp) this.thinkSabotage();
+      if (!this.goal) this.chooseRoutine();
+      return;
+    }
+    if (this.isImp) this.thinkImpostor();
+    else this.thinkCrew();
+  }
+
+  private reportIfPossible(): boolean {
+    const g = this.game, me = this.me;
+    for (const b of g.bodies) {
+      const at = this.bodyNoticed.get(b.id);
+      if (at === undefined || this.ignoreBodies.has(b.id)) continue;
+      if (Math.hypot(b.x - me.x, b.y - me.y) <= REPORT_RANGE && g.time >= at && g.action(this.id, { t: 'report', body: b.id })) return true;
+      this.goal = { g: 'walk', x: b.x, y: b.y, why: 'seek' };
+      return true;
+    }
+    return false;
+  }
+
+  private thinkCrew() {
+    const g = this.game, me = this.me;
+    if (this.reportIfPossible()) return;
+    const s = g.sabotage;
+    if (s && this.wantsFix(s.kind)) { this.pickFix(); return; }
+    if (this.goal?.g === 'fix') this.goal = null;
+
+    // call a meeting about something seen with own eyes
+    const canButton = me.emergencies > 0 && g.emergencyCd <= 3 && !g.critical();
+    if (canButton) {
+      if (this.urgent && g.time >= this.urgent.at && g.player(this.urgent.suspect)?.alive) this.wantsButton = true;
+      else if (!this.wantsButton && this.rng.chance(0.004 * this.trait.button)) {
+        const hot = g.living().find((p) => p.id !== this.id && !g.knownDead.has(p.id) && this.mem.score(p.id) > 3.4);
+        if (hot) this.wantsButton = true;
+      }
+    } else this.wantsButton = false;
+    if (this.wantsButton) {
+      if (g.canCallEmergency(me)) { g.action(this.id, { t: 'meeting' }); return; }
+      if (this.goal?.g !== 'walk' || this.goal.why !== 'button') this.goal = { g: 'walk', x: BUTTON.x, y: BUTTON.y + 100, why: 'button' };
+      return;
+    }
+
+    // back away when alone with somebody clearly dangerous
+    if (this.visible.length === 1 && this.mem.score(this.visible[0].id) > 3 && Math.hypot(this.visible[0].x - me.x, this.visible[0].y - me.y) < 190) {
+      if (this.goal?.g !== 'walk' || this.goal.why !== 'escape') {
+        const threat = this.visible[0];
+        const far = [...ROOMS].map((r) => roomCenter(r.id)).sort((a, b) =>
+          (Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(a.x - threat.x, a.y - threat.y)) - (Math.hypot(b.x - me.x, b.y - me.y) - Math.hypot(b.x - threat.x, b.y - threat.y)))[0];
+        this.goal = { g: 'walk', x: far.x, y: far.y, why: 'escape' };
+      }
+      return;
+    }
+    if (!this.goal) this.chooseRoutine();
+  }
+
+  private wantsFix(kind: SabotageKind): boolean {
+    if (kind === 'reactor' || kind === 'oxygen') return true;
+    // not everyone runs for lights or comms
+    const helpers = this.game.living().filter((p) => p.role === 'crew' && p.botControlled)
+      .sort((a, b) => ((a.id * 7 + this.game.stats.meetings) % 13) - ((b.id * 7 + this.game.stats.meetings) % 13));
+    return helpers.slice(0, Math.max(2, Math.ceil(helpers.length / 3))).some((p) => p.id === this.id);
+  }
+
+  private pickFix() {
+    const g = this.game, me = this.me, s = g.sabotage!;
+    let options = FIX_STATIONS.filter((f) => f.kind === s.kind);
+    if (s.kind === 'oxygen') options = options.filter((f) => !s.codes![f.index]);
+    if (!options.length) return;
+    let pick = options[0];
+    if (options.length > 1) {
+      if (s.kind === 'reactor') {
+        const taken = new Set(Object.entries(s.pads ?? {}).filter(([pid]) => Number(pid) !== this.id).map(([, i]) => i));
+        const open = options.filter((o) => !taken.has(o.index));
+        if (open.length === 1) pick = open[0];
+        else pick = options[this.fixChoice ??= me.id % 2];
+      } else {
+        const d = (f: { x: number; y: number }) => Math.hypot(f.x - me.x, f.y - me.y);
+        pick = [...options].sort((a, b) => d(a) - d(b))[this.fixChoice ??= this.rng.chance(0.2) ? 1 : 0] ?? options[0];
+      }
+    }
+    if (this.goal?.g !== 'fix' || this.goal.station !== pick.id) this.goal = { g: 'fix', station: pick.id, until: 0 };
+  }
+
+  protected myOpenTasks(): TaskInst[] { return this.me.tasks.filter((t) => !t.done); }
+
+  protected chooseRoutine() {
+    const g = this.game, me = this.me;
+    const d = (p: Point) => Math.hypot(p.x - me.x, p.y - me.y);
+
+    if (this.isImp && me.alive) {
+      // pretend: walk to a plausible task and stand there
+      const fakes = STATIONS.filter((s) => s.type !== 'scan' && d(s) > 200);
+      fakes.sort((a, b) => d(a) + this.rng.range(0, 1500) - (d(b) + this.rng.range(0, 1500)));
+      this.goal = { g: 'fake', st: fakes[this.rng.int(0, 3)], until: 0 };
+      return;
+    }
+    // stick with someone for a while
+    const careful = (me.personality === 'nervous' || me.personality === 'friendly' ? 0.22 : me.personality === 'veteran' ? 0.14 : 0.04) + this.game.knownDead.size * 0.07;
+    if (me.alive && this.visible.length && this.rng.chance(careful)) {
+      const buddy = [...this.visible].sort((a, b) => this.mem.score(a.id) - this.mem.score(b.id))[0];
+      if (this.mem.score(buddy.id) < 0.8) { this.goal = { g: 'follow', target: buddy.id, until: g.time + this.rng.range(5, 10) }; return; }
+    }
+    if (me.alive && this.rng.chance(0.07)) { this.goal = { g: 'idle', until: g.time + this.rng.range(0.4, 1.6) }; return; }
+
+    const tasks = this.myOpenTasks();
+    if (tasks.length) {
+      const scored = tasks.map((t) => ({ t, v: d(g.stationFor(t)) + this.rng.range(0, 900) })).sort((a, b) => a.v - b.v);
+      const t = scored[0].t, st = g.stationFor(t);
+      this.goal = { g: 'task', uid: t.uid, x: st.x + this.rng.range(-12, 12), y: st.y + this.rng.range(-12, 12), until: 0 };
+      return;
+    }
+    const room = this.rng.pick(ROOMS), c = roomCenter(room.id);
+    this.goal = { g: 'walk', x: c.x + this.rng.range(-60, 60), y: c.y + this.rng.range(-60, 60), why: 'patrol' };
+  }
+
+  // ---------------------------------------------------------------- impostor
+
+  /** How many crewmates could plausibly see a kill on `t` right now. */
+  private witnessRisk(t: Player): number {
+    const g = this.game, now = g.time;
+    const dark = g.sabotage?.kind === 'lights';
+    const reach = dark ? 130 : 345;
+    let risk = 0;
+    for (const p of g.players) {
+      if (p.id === this.id || p.id === t.id || !p.alive || p.role === 'imp') continue;
+      if (this.visible.includes(p)) {
+        const d = Math.hypot(p.x - t.x, p.y - t.y);
+        if (d < reach && g.nav.los(p.x, p.y, t.x, t.y)) risk += 1;
+        else if (d < reach + 150) risk += dark ? 0.05 : 0.3;
+      } else {
+        const seen = this.mem.lastSeen(p.id);
+        if (seen && now - seen.t1 < 3.5 && Math.hypot(seen.x - t.x, seen.y - t.y) < 300) risk += dark ? 0.1 : 0.4;
+      }
+    }
+    return risk;
+  }
+
+  private thinkImpostor() {
+    const g = this.game, me = this.me;
+    if (me.vent) return;
+    this.thinkSabotage();
+
+    // somebody else's body: report it occasionally, otherwise get away
+    for (const b of g.bodies) {
+      const at = this.bodyNoticed.get(b.id);
+      if (at === undefined || g.time < at || this.ignoreBodies.has(b.id) || !g.canSeePoint(me, b.x, b.y)) continue;
+      this.ignoreBodies.add(b.id);
+      const othersNear = this.visible.some((p) => p.role === 'crew' && Math.hypot(p.x - b.x, p.y - b.y) < 260);
+      if (othersNear && Math.hypot(b.x - me.x, b.y - me.y) <= REPORT_RANGE && this.rng.chance(0.55) && g.action(this.id, { t: 'report', body: b.id })) return;
+      this.planEscape();
+      return;
+    }
+    if (this.lastKill && g.time - this.lastKill.t < 6) {
+      // bold self report when nobody noticed
+      const b = g.bodies.find((q) => q.id === this.lastKill!.victim);
+      if (b && me.personality === 'manipulator' && b.room === 'hall' && this.rng.chance(0.012) && g.action(this.id, { t: 'report', body: b.id })) return;
+      if (!this.goal) this.chooseRoutine();
+      return;
+    }
+
+    if (me.killCd > 0) this.huntFrom = 0;
+    else if (!this.huntFrom) {
+      // no two-second clockwork: wait a little, longer if a partner just struck
+      const partnerStruck = g.bodies.some((q) => g.time - q.time < 10);
+      this.huntFrom = g.time + this.rng.range(1, 9) + (partnerStruck ? 10 : 0);
+    }
+    const justStruck = g.bodies.some((q) => g.time - q.time < 7);
+    if (me.killCd <= 0 && g.time >= this.huntFrom && !justStruck) {
+      const crewLeft = g.living().filter((p) => p.role === 'crew').length;
+      const winsNow = g.living().filter((p) => p.role === 'imp').length >= crewLeft - 1;
+      let best: Player | null = null, bestV = Infinity;
+      for (const t of this.visible) {
+        if (t.role === 'imp' || t.vent) continue;
+        const risk = winsNow ? 0 : this.witnessRisk(t);
+        if (risk > this.skill.care) continue;
+        const v = Math.hypot(t.x - me.x, t.y - me.y) + risk * 200;
+        if (v < bestV) { bestV = v; best = t; }
+      }
+      if (best) {
+        if (Math.hypot(best.x - me.x, best.y - me.y) <= KILL_RANGE && g.nav.los(me.x, me.y, best.x, best.y)) {
+          if (!this.killAt) this.killAt = g.time + this.reaction() * 0.6;
+          if (g.time >= this.killAt) { this.killAt = 0; g.action(this.id, { t: 'kill', target: best.id }); }
+        } else this.killAt = 0;
+        if (this.goal?.g !== 'follow' || this.goal.target !== best.id) this.goal = { g: 'follow', target: best.id, until: g.time + 6 };
+        return;
+      }
+      this.killAt = 0;
+      // nobody suitable in sight: go where someone was last alone
+      if (!this.visible.length && (!this.goal || this.goal.g === 'fake' && this.rng.chance(0.08))) {
+        const lead = g.living().filter((p) => p.role === 'crew').map((p) => this.mem.lastSeen(p.id)).filter((s) => s && s.withIds.size === 0 && g.time - s.t1 < 20);
+        if (lead.length) { const s = this.rng.pick(lead)!; this.goal = { g: 'walk', x: s.x, y: s.y, why: 'seek' }; return; }
+        const st = this.rng.pick(STATIONS.filter((q) => q.room !== 'atrium'));
+        this.goal = { g: 'fake', st, until: 0 };
+        return;
+      }
+    } else if (me.killCd < 6 && this.visible.length === 1 && this.visible[0].role === 'crew' && this.rng.chance(0.1)) {
+      this.goal = { g: 'follow', target: this.visible[0].id, until: g.time + me.killCd };
+      return;
+    }
+    if (!this.goal) this.chooseRoutine();
+  }
+
+  private planEscape() {
+    const g = this.game, me = this.me;
+    if (!me.alive) return;
+    const d = (p: Point) => Math.hypot(p.x - me.x, p.y - me.y);
+    const near = VENTS.filter((v) => d(v) < 300).sort((a, b) => d(a) - d(b))[0];
+    if (near && this.rng.chance(this.skill.vent)) { this.goal = { g: 'vent', vent: near.id, stage: 0, until: g.time + 6 }; return; }
+    const far = STATIONS.filter((s) => d(s) > 450 && s.type !== 'scan').sort((a, b) => d(a) - d(b)).slice(0, 8);
+    this.goal = { g: 'fake', st: this.rng.pick(far), until: 0 };
+  }
+
+  private thinkSabotage() {
+    const g = this.game, me = this.me;
+    this.sabTimer -= 0.25;
+    if (this.sabTimer > 0) return;
+    this.sabTimer = this.rng.range(1.5, 3);
+    if (me.alive && g.doorCd <= 0 && !g.critical() && this.rng.chance(this.skill.plan * 0.2)) {
+      const room = roomAt(me.x, me.y);
+      if (DOOR_ROOMS.includes(room) && this.visible.filter((p) => roomAt(p.x, p.y) === room && p.role === 'crew').length === 1) {
+        g.action(this.id, { t: 'doors', room });
+      }
+    }
+    if (g.sabotage || g.sabCd > 0) return;
+    // leave sabotage to a human partner now and then
+    const recent = this.lastKill && g.time - this.lastKill.t < 7;
+    const ready = me.alive && me.killCd < 4;
+    let kind: SabotageKind | null = null;
+    if (recent && this.rng.chance(this.skill.plan * 0.45)) kind = this.rng.pick(['oxygen', 'reactor', 'comms'] as const);
+    else if (ready && this.rng.chance(this.skill.plan * 0.16)) kind = 'lights';
+    else if (g.progress() > 0.6 && this.rng.chance(this.skill.plan * 0.14)) kind = this.rng.pick(['comms', 'reactor', 'oxygen'] as const);
+    else if (this.rng.chance(0.018)) kind = this.rng.pick(['lights', 'comms', 'reactor', 'oxygen'] as const);
+    if (kind) g.action(this.id, { t: 'sabotage', kind });
+  }
+
+  // ---------------------------------------------------------------- acting
+
+  protected moveTo(x: number, y: number, dt: number, arrive = 14): boolean {
+    const g = this.game, me = this.me;
+    const left = Math.hypot(x - me.x, y - me.y);
+    if (left <= arrive) return true;
+    if (!me.alive) { g.drive(me, x - me.x, y - me.y, dt); return false; }
+    if (!this.pathTarget || Math.hypot(this.pathTarget.x - x, this.pathTarget.y - y) > 48 || !this.path.length || this.stuckFor > 0.7) {
+      this.path = g.nav.path(me.x, me.y, x, y);
+      this.pathTarget = { x, y };
+      this.stuckFor = 0;
+      if (!this.path.length) return false;
+    }
+    while (this.path.length > 1 && Math.hypot(this.path[0].x - me.x, this.path[0].y - me.y) < 12) this.path.shift();
+    const wp = this.path[0];
+    const wd = Math.hypot(wp.x - me.x, wp.y - me.y);
+    if (wd < 6) { this.path.shift(); return this.path.length === 0; }
+    this.lastPos.x = me.x; this.lastPos.y = me.y;
+    g.drive(me, wp.x - me.x, wp.y - me.y, dt);
+    const moved = Math.hypot(me.x - this.lastPos.x, me.y - this.lastPos.y);
+    this.stuckFor = moved < g.speedOf(me) * dt * 0.3 && wd > 14 ? this.stuckFor + dt : 0;
+    return false;
+  }
+
+  protected act(dt: number) {
+    const g = this.game, me = this.me, goal = this.goal;
+    if (!goal) return;
+    switch (goal.g) {
+      case 'idle':
+        if (g.time >= goal.until) this.goal = null;
+        break;
+      case 'walk':
+        if (this.moveTo(goal.x, goal.y, dt, goal.why === 'button' ? 30 : 18) || (this.stuckFor > 0.7 && !this.path.length)) this.goal = null;
+        break;
+      case 'follow': {
+        const t = g.player(goal.target);
+        if (!t || !t.alive || g.time > goal.until || t.vent) { this.goal = null; break; }
+        const seen = this.mem.lastSeen(t.id);
+        if (!seen) { this.goal = null; break; }
+        const visible = this.visible.includes(t);
+        const keep = this.isImp && me.killCd <= 0 ? KILL_RANGE * 0.7 : 85;
+        if (this.moveTo(visible ? t.x : seen.x, visible ? t.y : seen.y, dt, keep) && !visible) this.goal = null;
+        break;
+      }
+      case 'task': {
+        const t = me.tasks.find((q) => q.uid === goal.uid);
+        if (!t || t.done) { this.goal = null; break; }
+        if (!goal.until) {
+          const st = g.stationFor(t);
+          if (this.moveTo(goal.x, goal.y, dt, 16) || Math.hypot(st.x - me.x, st.y - me.y) < 30) {
+            if (g.action(this.id, { t: 'taskStart', uid: t.uid })) {
+              const type = taskType(t.type);
+              goal.until = g.time + type.duration * (type.visual ? 1 : this.rng.range(0.9, 1.6)) + 0.1;
+            } else this.goal = null;
+          }
+        } else if (g.time >= goal.until) {
+          g.action(this.id, { t: 'taskDone', uid: t.uid });
+          this.goal = null;
+        }
+        break;
+      }
+      case 'fake':
+        if (!goal.until) {
+          if (this.moveTo(goal.st.x, goal.st.y, dt, 24)) goal.until = g.time + this.rng.range(2.5, 7);
+        } else if (g.time >= goal.until) this.goal = null;
+        break;
+      case 'fix': {
+        const f = FIX_STATIONS.find((q) => q.id === goal.station)!;
+        const s = g.sabotage;
+        if (!s || s.kind !== f.kind) { this.goal = null; break; }
+        if (!this.moveTo(f.x, f.y, dt, 30)) break;
+        if (s.kind === 'reactor') {
+          if (s.pads?.[this.id] === undefined) g.action(this.id, { t: 'fix', station: f.id, value: 1 });
+          break;
+        }
+        if (!goal.until) { goal.until = g.time + this.rng.range(0.9, 2.2); break; }
+        if (g.time < goal.until) break;
+        goal.until = g.time + this.rng.range(0.45, 1.1);
+        if (s.kind === 'lights') g.action(this.id, { t: 'fix', station: f.id, value: s.lights!.indexOf(false) });
+        else if (s.kind === 'oxygen') { g.action(this.id, { t: 'fix', station: f.id, value: Number(s.code) }); this.goal = null; this.fixChoice = null; }
+        else if (s.kind === 'comms') g.action(this.id, { t: 'fix', station: f.id, value: s.comms });
+        break;
+      }
+      case 'vent': {
+        const v = vent(goal.vent);
+        if (goal.stage === 0) {
+          const seenNow = this.visible.some((p) => p.role === 'crew');
+          if (g.time > goal.until) { this.goal = null; break; }
+          if (this.moveTo(v.x, v.y, dt, VENT_RANGE - 12) && !seenNow && g.action(this.id, { t: 'vent', op: 'enter', vent: v.id })) {
+            goal.stage = 1; goal.until = g.time + this.rng.range(0.8, 1.6);
+          }
+        } else if (!me.vent) this.goal = null;
+        else if (g.time >= goal.until) {
+          if (goal.stage === 1) {
+            const cur = vent(me.vent);
+            const crowd = (w: { x: number; y: number }) => g.players.filter((p) => {
+              const s = this.mem.lastSeen(p.id);
+              return p.alive && p.role === 'crew' && s && g.time - s.t1 < 8 && Math.hypot(s.x - w.x, s.y - w.y) < 8 * TILE;
+            }).length;
+            const next = VENTS.filter((w) => w.net === cur.net && w.id !== cur.id).sort((a, b) => crowd(a) - crowd(b) + this.rng.range(-0.5, 0.5))[0];
+            if (next) g.action(this.id, { t: 'vent', op: 'move', vent: next.id });
+            goal.stage = 2; goal.until = g.time + this.rng.range(0.9, 2);
+          } else {
+            const clear = !g.players.some((p) => p.alive && p.role === 'crew' && g.canSeePoint(me, p.x, p.y));
+            if (clear || g.time > goal.until + 6) {
+              if (g.action(this.id, { t: 'vent', op: 'exit' })) this.goal = null;
+            }
+          }
+        }
+        break;
+      }
+    }
+  }
+}

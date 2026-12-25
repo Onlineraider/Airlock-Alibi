@@ -1,0 +1,195 @@
+package app.airlockalibi;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
+/**
+ * The game in a full-screen WebView. Its files come from the small server below,
+ * which can also be opened to the local network so that others can join.
+ */
+public class MainActivity extends Activity {
+    private static final int PORT = 8765;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private WebView web;
+    private LanServer server;
+    private int port;
+    private boolean hosting;
+
+    /** Keeps the hosted match running, even when the screen is not being redrawn. */
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            if (!hosting) return;
+            js("window.__lan&&__lan.tick()");
+            ui.postDelayed(this, 50);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(11, 16, 32));
+        setContentView(web);
+
+        server = new LanServer(new LanServer.Files() {
+            public byte[] read(String path) throws IOException {
+                InputStream in;
+                try {
+                    in = getAssets().open("web/" + path);
+                } catch (IOException missing) {
+                    return null;
+                }
+                try {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    for (int n = in.read(buf); n >= 0; n = in.read(buf)) out.write(buf, 0, n);
+                    return out.toByteArray();
+                } finally {
+                    in.close();
+                }
+            }
+        }, new LanServer.Events() {
+            public void open(int id, String path, String ip) {
+                js("window.__lan&&__lan.open(" + id + "," + JSONObject.quote(path) + "," + JSONObject.quote(ip) + ")");
+            }
+
+            public void message(int id, String text) {
+                js("window.__lan&&__lan.message(" + id + "," + JSONObject.quote(text) + ")");
+            }
+
+            public void closed(int id) {
+                js("window.__lan&&__lan.closed(" + id + ")");
+            }
+        });
+
+        try {
+            port = server.start(PORT);
+        } catch (IOException e) {
+            Toast.makeText(this, "Airlock Alibi: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setTextZoom(100);
+        s.setSupportZoom(false);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                // only the game itself is ever shown in here
+                return !url.startsWith("http://127.0.0.1:" + port + "/");
+            }
+        });
+        web.addJavascriptInterface(new Bridge(), "AirlockHost");
+        web.loadUrl("http://127.0.0.1:" + port + "/index.html");
+    }
+
+    private void js(final String code) {
+        ui.post(new Runnable() {
+            public void run() {
+                if (web != null) web.evaluateJavascript(code, null);
+            }
+        });
+    }
+
+    /** What the page may ask of the app. */
+    private class Bridge {
+        /** Opens or closes the server for the local network. */
+        @JavascriptInterface
+        public String share(final boolean on) {
+            server.setShared(on);
+            ui.post(new Runnable() {
+                public void run() {
+                    boolean was = hosting;
+                    hosting = on;
+                    if (on && !was) ui.post(tick);
+                }
+            });
+            try {
+                return new JSONObject().put("port", port).put("addresses", new JSONArray(LanServer.addresses())).toString();
+            } catch (Exception e) {
+                return "{\"port\":" + port + ",\"addresses\":[]}";
+            }
+        }
+
+        @JavascriptInterface
+        public void send(int id, String text) { server.send(id, text); }
+
+        @JavascriptInterface
+        public void close(int id, int code, String reason) { server.close(id, code, reason); }
+
+        @JavascriptInterface
+        public void lobbies(String json) { server.setLobbies(json); }
+
+        /** Android's share sheet, for invitations. */
+        @JavascriptInterface
+        public void invite(final String text) {
+            ui.post(new Runnable() {
+                public void run() {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(Intent.EXTRA_TEXT, text);
+                    startActivity(Intent.createChooser(send, null));
+                }
+            });
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("window.__back?window.__back():false", new ValueCallback<String>() {
+            public void onReceiveValue(String handled) {
+                if (!"true".equals(handled)) finish();
+            }
+        });
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        hosting = false;
+        if (server != null) server.stop();
+        if (web != null) {
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+}

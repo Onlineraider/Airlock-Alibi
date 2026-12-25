@@ -1,0 +1,27 @@
+# Multiplayer backend: one Worker plus one Durable Object per lobby.
+# Deploy with:  npx wrangler login && npx wrangler deploy
+name = "airlock-alibi"
+main = "worker/index.ts"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
+# SQLite-backed classes are the ones available on the free plan
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Directory"]
+
+[vars]
+# Comma-separated list of websites allowed to connect, e.g.
+# "https://meinname.lima-city.de". Empty = any website.
+ALLOWED_ORIGINS = ""

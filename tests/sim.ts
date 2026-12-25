@@ -1,0 +1,119 @@
+// Headless matches with bots only: exercises the rules and the AI and reports
+// balance figures. Usage: node tools/test.mjs [matches]
+import { Game } from '../shared/game';
+import { BotDirector } from '../shared/bots/director';
+import { DEFAULT_SETTINGS, PERSONALITIES, COLORS, sanitizeSettings } from '../shared/constants';
+import type { Difficulty, Lang, PlayerSpec } from '../shared/types';
+
+export interface MatchResult {
+  winner: string; why: string; seconds: number; meetings: number; kills: number; ejectImp: number; ejectCrew: number; skips: number;
+  chat: string[]; stuck: number; tasks: number;
+}
+
+export function playMatch(opts: { seed: number; players: number; impostors: number; difficulty: Difficulty; lang?: Lang; keepChat?: boolean }): MatchResult {
+  const settings = sanitizeSettings({ impostors: opts.impostors, difficulty: opts.difficulty }, DEFAULT_SETTINGS);
+  const specs: PlayerSpec[] = Array.from({ length: opts.players }, (_, i) => ({
+    id: i + 1, name: COLORS[i].en, color: i, isBot: true, personality: PERSONALITIES[(i + opts.seed) % PERSONALITIES.length],
+  }));
+  const game = new Game({ settings, players: specs, lang: opts.lang ?? 'en', seed: opts.seed });
+  const director = new BotDirector(game);
+  const res: MatchResult = { winner: 'none', why: '', seconds: 0, meetings: 0, kills: 0, ejectImp: 0, ejectCrew: 0, skips: 0, chat: [], stuck: 0, tasks: 0 };
+  game.on((e) => {
+    if (e.type === 'eject') {
+      if (e.id === null) res.skips++;
+      else if (game.player(e.id)!.role === 'imp') res.ejectImp++;
+      else res.ejectCrew++;
+    }
+    if (opts.keepChat && e.type === 'meeting') res.chat.push(`--- meeting (${e.reason}) called by ${game.player(e.caller)!.name}${e.bodyRoom ? ' body in ' + e.bodyRoom : ''} @${game.time.toFixed(0)}s`);
+    if (opts.keepChat && e.type === 'chat') res.chat.push(`${game.player(e.msg.from)!.name}${game.player(e.msg.from)!.role === 'imp' ? '*' : ''}: ${e.msg.text}`);
+    if (opts.keepChat && e.type === 'eject') res.chat.push(`=> ejected ${e.id === null ? 'nobody' : game.player(e.id)!.name + ' (' + game.player(e.id)!.role + ')'}`);
+    if (opts.keepChat && e.type === 'kill') res.chat.push(`(kill ${game.player(e.killer)!.name} -> ${game.player(e.victim)!.name} @${game.time.toFixed(0)}s)`);
+  });
+  const dt = 0.05;
+  const track = new Map<number, { x: number; y: number; t: number }>();
+  while (!game.over && game.time < 900) {
+    game.step(dt);
+    director.step(dt);
+    if (game.phase === 'play' && Math.round(game.time / dt) % 200 === 0) {
+      // a bot that has not moved for 10 s while it has somewhere to go is stuck
+      for (const p of game.players) {
+        const b = director.brains.get(p.id)!;
+        const prev = track.get(p.id);
+        const g = b.goal;
+        const travelling = g && (g.g === 'walk' || (g.g === 'task' && !g.until) || (g.g === 'fake' && !g.until));
+        if (p.alive && prev && travelling && game.time - prev.t < 11 && Math.hypot(prev.x - p.x, prev.y - p.y) < 3) res.stuck++;
+        track.set(p.id, { x: p.x, y: p.y, t: game.time });
+      }
+    }
+  }
+  res.winner = game.over?.winner ?? 'none';
+  res.why = game.over?.why ?? 'unfinished';
+  res.seconds = game.time;
+  res.meetings = game.stats.meetings;
+  res.kills = game.stats.kills;
+  res.tasks = game.progress();
+  return res;
+}
+
+/** Hide and seek with bots only: who wins, how long, how much gets caught. */
+function playHide(seed: number, players: number, difficulty: Difficulty) {
+  const settings = sanitizeSettings({ mode: 'hide', difficulty }, DEFAULT_SETTINGS);
+  const specs: PlayerSpec[] = Array.from({ length: players }, (_, i) => ({ id: i + 1, name: COLORS[i].en, color: i, isBot: true, personality: PERSONALITIES[(i + seed) % PERSONALITIES.length] }));
+  const game = new Game({ settings, players: specs, lang: 'en', seed });
+  const director = new BotDirector(game);
+  const r = { winner: 'none', why: 'unfinished', seconds: 0, caught: 0, vents: 0, cut: 0, early: 0, stuck: 0 };
+  game.on((e) => {
+    if (e.type === 'caught') { r.caught++; if (game.time < 30) r.early++; }
+    if (e.type === 'vent' && e.enter) r.vents++;
+    if (e.type === 'timeCut') r.cut += e.seconds;
+    if (e.type === 'meeting' || e.type === 'sabotage') throw new Error(`${e.type} in hide and seek`);
+  });
+  const dt = 0.05, track = new Map<number, { x: number; y: number }>();
+  let ticks = 0;
+  while (!game.over && game.time < 600) {
+    game.step(dt);
+    director.step(dt);
+    if (++ticks % 100 === 0 && game.headStart <= 0) {
+      for (const p of game.players) {
+        const goal = director.brains.get(p.id)!.goal;
+        const prev = track.get(p.id);
+        if (p.alive && !p.vent && prev && goal?.g === 'walk' && Math.hypot(prev.x - p.x, prev.y - p.y) < 3) r.stuck++;
+        track.set(p.id, { x: p.x, y: p.y });
+      }
+    }
+  }
+  r.winner = game.over?.winner ?? 'none';
+  r.why = game.over?.why ?? 'unfinished';
+  r.seconds = game.time;
+  return r;
+}
+
+const n = Number(process.argv[2] ?? 30);
+if (process.argv[3] === 'chat') {
+  const r = playMatch({ seed: n, players: 8, impostors: 2, difficulty: 'hard', keepChat: true, lang: (process.argv[4] as Lang) ?? 'en' });
+  console.log(r.chat.join('\n'));
+  console.log(r.winner, r.why, Math.round(r.seconds), 's');
+} else if (process.argv[3] !== 'classic-only') {
+  for (const difficulty of ['easy', 'normal', 'hard'] as Difficulty[]) {
+    for (const players of [5, 8, 10, 12]) {
+      const rs = Array.from({ length: n }, (_, i) => playHide(5000 + i * 3571, players, difficulty));
+      const avg = (f: (r: (typeof rs)[number]) => number) => (rs.reduce((a, r) => a + f(r), 0) / rs.length).toFixed(1);
+      const why: Record<string, number> = {};
+      for (const r of rs) why[`${r.winner}:${r.why}`] = (why[`${r.winner}:${r.why}`] ?? 0) + 1;
+      console.log(`hide ${difficulty.padEnd(6)} ${players}p  hiders ${Math.round((rs.filter((r) => r.winner === 'crew').length / n) * 100)}%  len ${avg((r) => r.seconds)}s  caught ${avg((r) => r.caught)}/${players - 1}  early ${avg((r) => r.early)}  vents ${avg((r) => r.vents)}  cut ${avg((r) => r.cut)}s  stuck ${avg((r) => r.stuck)}  ${JSON.stringify(why)}`);
+    }
+  }
+}
+if (process.argv[3] !== 'chat' && process.argv[3] !== 'hide-only') {
+  const combos: [number, number][] = [[5, 1], [8, 2], [10, 2], [12, 3]];
+  for (const difficulty of ['easy', 'normal', 'hard'] as Difficulty[]) {
+    for (const [players, impostors] of combos) {
+      const rs = Array.from({ length: n }, (_, i) => playMatch({ seed: 1000 + i * 7919, players, impostors, difficulty }));
+      const avg = (f: (r: MatchResult) => number) => (rs.reduce((a, r) => a + f(r), 0) / rs.length).toFixed(1);
+      const why: Record<string, number> = {};
+      for (const r of rs) why[`${r.winner}:${r.why}`] = (why[`${r.winner}:${r.why}`] ?? 0) + 1;
+      const ei = rs.reduce((a, r) => a + r.ejectImp, 0), ec = rs.reduce((a, r) => a + r.ejectCrew, 0);
+      console.log(`${difficulty.padEnd(6)} ${players}p/${impostors}i  crew ${Math.round((rs.filter((r) => r.winner === 'crew').length / n) * 100)}%  len ${avg((r) => r.seconds)}s  meet ${avg((r) => r.meetings)}  kills ${avg((r) => r.kills)}  ejects imp/crew ${ei}/${ec} skips ${avg((r) => r.skips)}  tasks ${avg((r) => r.tasks)}  stuck ${avg((r) => r.stuck)}  ${JSON.stringify(why)}`);
+    }
+  }
+}

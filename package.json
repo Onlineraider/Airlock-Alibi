@@ -1,0 +1,35 @@
+{
+  "name": "airlock-alibi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
+    "test": "node tools/test.mjs",
+    "dev:server": "wrangler dev --port 8787",
+    "dev:web": "node tools/serve.mjs",
+    "deploy:server": "wrangler deploy",
+    "test:multiplayer": "node tests/publiclobby.mjs && node tests/hidemp.mjs && node tests/multiplayer.mjs",
+    "test:minigames": "node tools/build.mjs && node tests/minigames.mjs",
+    "test:audio": "node tests/audio.mjs",
+    "build:apk": "npm run build && gradle -p android :app:assembleRelease",
+    "test:lan": "node tools/build.mjs && node tests/lan.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@fontsource/oxanium": "^5.3.1",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.63.0",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0",
+    "ws": "^8.23.4"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "qrcode-generator": "^1.4.4"
+  }
+}

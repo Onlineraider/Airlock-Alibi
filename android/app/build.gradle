@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The game itself is the web build in ../../dist, packed into the app as assets.
+def webAssets = layout.buildDirectory.dir('generated/webassets').get().asFile
+
+tasks.register('checkWeb') {
+    def index = file('../../dist/index.html')
+    doLast {
+        if (!index.exists()) throw new GradleException('dist/ is missing: run "npm run build" in the project folder first.')
+    }
+}
+tasks.register('copyWeb', Sync) {
+    dependsOn 'checkWeb'
+    from '../../dist'
+    into new File(webAssets, 'web')
+}
+tasks.named('preBuild') { dependsOn 'copyWeb' }
+
+// A fixed signing key lets a new version install over the old one. Without it,
+// each build is signed with a throwaway debug key (see README).
+def keystore = System.getenv('KEYSTORE_FILE')
+def build = System.getenv('GITHUB_RUN_NUMBER') ?: '1'
+
+android {
+    namespace 'app.airlockalibi'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.airlockalibi'
+        minSdk 24
+        targetSdk 34
+        versionCode build as int
+        versionName "1.1.${build}"
+    }
+
+    sourceSets.main.assets.srcDirs += webAssets
+
+    signingConfigs {
+        release {
+            if (keystore) {
+                storeFile file(keystore)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias 'airlock'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // the game is distributed directly, not through a store with its own rules
+    lint { checkReleaseBuilds false }
+}
