@@ -1,0 +1,123 @@
+# Tests the game, builds the website and the Android app, and publishes both
+# as a release on every push to main.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Bot matches
+        run: node tools/test.mjs 10
+      - name: Multiplayer against the Cloudflare server, run locally
+        run: |
+          npx wrangler dev --port 8787 > wrangler.log 2>&1 &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8787/lobbies > /dev/null && break; sleep 1; done
+          node tests/publiclobby.mjs
+          node tests/hidemp.mjs
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - name: WLAN play through the app's server
+        run: |
+          npx playwright install --with-deps chromium
+          node tests/lan.mjs
+      - name: Server log
+        if: failure()
+        run: cat wrangler.log || true
+
+  app:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.14.3'
+      - run: npm ci
+      - run: npm run build
+
+      # With the two secrets set, every build carries the same signature and
+      # installs over the previous one. See README.
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key set up: this APK gets a throwaway debug signature."
+          fi
+      - name: Build the APK
+        run: gradle -p android :app:assembleRelease
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - name: Collect the downloads
+        run: |
+          mkdir out
+          cp android/app/build/outputs/apk/release/app-release.apk out/airlock-alibi.apk
+          (cd dist && zip -qr ../out/airlock-alibi-web.zip .)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: airlock-alibi
+          path: out/
+          if-no-files-found: error
+
+  release:
+    needs: app
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: airlock-alibi
+          path: out
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          notes="**airlock-alibi.apk**: the Android app. **airlock-alibi-web.zip**: unpack and upload to your webspace."
+          if [ "$SIGNED" != "true" ]; then
+            notes="$notes
+
+          This APK has a temporary signature. To install a newer one, uninstall the old app first."
+          fi
+          gh release create "v1.1.$GITHUB_RUN_NUMBER" out/airlock-alibi.apk out/airlock-alibi-web.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Airlock Alibi 1.1.$GITHUB_RUN_NUMBER" --notes "$notes"
