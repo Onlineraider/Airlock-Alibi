@@ -3,6 +3,7 @@ package app.airlockalibi;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -49,6 +50,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        useCameraArea();
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(11, 16, 32));
         setContentView(web);
@@ -109,6 +111,19 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "AirlockHost");
         web.loadUrl("http://127.0.0.1:" + port + "/index.html");
+    }
+
+    /**
+     * Draws beside the front camera too. By default Android leaves a black bar there
+     * in landscape. The page keeps its controls clear with safe-area-inset.
+     */
+    private void useCameraArea() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        WindowManager.LayoutParams window = getWindow().getAttributes();
+        window.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(window);
     }
 
     private void js(final String code) {
