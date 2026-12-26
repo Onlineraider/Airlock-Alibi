@@ -8,7 +8,7 @@ Ein Social-Deduction-Spiel im Browser: Eine Crew hält die Station Meridian am L
 
 Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingestellt.
 
-**Du hast schon eine ältere Version veröffentlicht?** Dann beides erneuern, sonst startet das Versteckspiel online nicht (der alte Server spielt stattdessen klassisch):
+**Du hast schon eine ältere Version veröffentlicht?** Dann beides erneuern. Ein alter Server kennt keine Outfits und spielt statt Versteckspiel klassisch:
 1. Im Projektordner `npm install` und `npm run deploy:server`.
 2. Die neuen Website-Dateien auf den Webspace laden.
 
@@ -23,6 +23,10 @@ Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingeste
 - Ein Herzschlag und ein roter Rand warnen, wenn der Sucher nah ist.
 - In den letzten 30 Sekunden, der Schlussjagd, wird der Sucher schneller und sieht regelmäßig kurz, wo die Verstecker sind.
 - Wähle den Modus im Einzelspieler oder als Host in der Lobby. Der Sucher hat es in kleinen Runden leichter: In Bot-Partien auf „Normal“ gewannen die Verstecker zu fünft etwa jede fünfte Runde, zu zwölft etwa drei von vier.
+
+## Deine Figur
+
+Über „Deine Figur“ (Startbildschirm, Einzelspieler oder Lobby) wählst du Anzugfarbe, Muster, Kleidung, Kopfbedeckung und Extras; „Zufall“ würfelt ein Outfit. Andere Mitspieler sehen es, Bots tragen zufällige Sachen. Alle Teile sind selbst gezeichnet (`client/render/outfits.ts`). Neue Teile gehören ans Ende der Listen in `shared/looks.ts`, sonst verschieben sich gespeicherte Outfits.
 
 ## Android-App
 

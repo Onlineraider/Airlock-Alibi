@@ -38,6 +38,7 @@ export interface PlayerSpec {
   id: number;
   name: string;
   color: number;
+  look?: number;           // packed outfit, see looks.ts
   isBot: boolean;
   personality?: Personality;
   rolePref?: RolePref;
@@ -56,6 +57,7 @@ export interface Player {
   id: number;
   name: string;
   color: number;
+  look?: number;
   isBot: boolean;          // true for lobby bots
   botControlled: boolean;  // true while AI drives this player (bots and disconnected humans)
   left: boolean;           // permanently gone
@@ -76,7 +78,7 @@ export interface Player {
   scanning: number;        // seconds left of visible med scan
 }
 
-export interface Body { id: number; x: number; y: number; room: string; time: number; color: number; }
+export interface Body { id: number; x: number; y: number; room: string; time: number; color: number; look?: number; }
 
 export interface SabotageState {
   kind: SabotageKind;
@@ -161,6 +163,7 @@ export interface PlayerView {
   id: number;
   name: string;
   color: number;
+  look?: number;
   isBot: boolean;
   botControlled: boolean;
   left: boolean;

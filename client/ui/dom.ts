@@ -28,12 +28,12 @@ export function button(label: string | Node, onClick: () => void, cls = 'key', p
   }, label);
 }
 
-export function portrait(color: number, size = 52, mood: Mood = 'idle', dead = false): HTMLCanvasElement {
+export function portrait(color: number, size = 52, mood: Mood = 'idle', dead = false, look = 0): HTMLCanvasElement {
   const cv = h('canvas', { class: 'face' });
   cv.dataset.size = String(size);
   cv.style.width = `${size}px`;
   cv.style.height = `${Math.round(size * 1.2)}px`;
-  paintPortrait(cv, color, mood, 0, dead);
+  paintPortrait(cv, color, mood, 0, dead, look);
   return cv;
 }
 

@@ -15,7 +15,8 @@ import { prefs, savePrefs } from './prefs';
 import { t, type Key } from './i18n';
 import { Input } from './input';
 import { Renderer } from './render/renderer';
-import { paintPortrait } from './render/chars';
+import { paintPortrait, paintFigure } from './render/chars';
+import { ITEMS, SLOTS, packLook, randomLook, unpackLook, type Slot } from '../shared/looks';
 import { LocalSession, NetSession, fetchLobbies, makeCode } from './session';
 import { Play } from './play';
 import { clearMutes } from './ui/meeting';
@@ -70,7 +71,7 @@ const TOUR = ['atrium', 'reactor', 'bridge', 'cargo', 'garden', 'lab', 'comms', 
 
 function startAttract() {
   attract = new LocalSession({
-    name: 'x', color: 0, rolePref: 'crew', lang: prefs.lang, spectate: true,
+    name: 'x', color: 0, look: randomLook(Math.random), rolePref: 'crew', lang: prefs.lang, spectate: true,
     settings: { ...DEFAULT_SETTINGS, botCount: 9, impostors: 1, killCooldown: 60, emergencyMeetings: 0, taskCount: 8 },
   });
 }
@@ -166,7 +167,9 @@ function title() {
     audio.setRoom(null);
     audio.setTrack('menu');
     screen.className = 'title-screen';
-    const hero = h('div', { class: 'hero', 'aria-hidden': 'true' }, ...[0, 3, 5, 4].map((c, i) => {
+    const friends = [0, 3, 5, 4, 7].filter((c) => c !== prefs.color).slice(0, 3);
+    const looks = [prefs.look, ...friends.map(() => randomLook(Math.random))];
+    const hero = h('div', { class: 'hero', 'aria-hidden': 'true' }, ...[prefs.color, ...friends].map((c, i) => {
       const cv = h('canvas', { class: 'face' });
       cv.dataset.color = String(c);
       cv.style.animationDelay = `${i * -0.7}s`;
@@ -182,14 +185,18 @@ function title() {
         button(t('jukebox'), () => jukebox(), 'key small'),
         button(t('credits'), () => info('credits', 'creditsBody'), 'key small')));
     screen.replaceChildren(
-      h('div', { class: 'brand' }, h('h1', {}, h('span', {}, 'Airlock'), h('span', {}, 'Alibi')), h('p', {}, t('tagline')), hero),
+      h('div', { class: 'brand' }, h('h1', {}, h('span', {}, 'Airlock'), h('span', {}, 'Alibi')), h('p', {}, t('tagline')), hero,
+        button(t('character'), () => wardrobe(() => {
+          looks[0] = prefs.look;
+          (hero.firstElementChild as HTMLCanvasElement).dataset.color = String(prefs.color);
+        }), 'key small dress')),
       menu);
     const faces = [...hero.querySelectorAll('canvas')];
     const moods = ['idle', 'sus', 'idle', 'happy'] as const;
     const tick = () => {
       if (!hero.isConnected) return;
       const time = performance.now() / 1000;
-      faces.forEach((cv, i) => paintPortrait(cv, Number(cv.dataset.color), moods[(i + Math.floor(time / 3.3 + i * 0.37)) % 4], time + i * 2));
+      faces.forEach((cv, i) => paintPortrait(cv, Number(cv.dataset.color), moods[(i + Math.floor(time / 3.3 + i * 0.37)) % 4], time + i * 2, false, looks[i]));
       setTimeout(tick, 70);
     };
     requestAnimationFrame(tick);
@@ -248,24 +255,77 @@ function stepper(label: string, value: number, min: number, max: number, step: n
     h('div', { class: 'stepper' }, button('−', () => change(-step), 'key small', { 'aria-label': `${label} −` }), out, button('+', () => change(step), 'key small', { 'aria-label': `${label} +` })));
 }
 
-function identity(onChange: () => void) {
-  const preview = portrait(prefs.color, 78);
+type Tab = 'color' | Slot;
+
+/** Name, suit colour and everything that can be worn. */
+function wardrobe(onChange: () => void) {
+  const lang = prefs.lang === 'de' ? 'de' : 'en';
+  let tab: Tab = 'color';
+  let cheer = 0;                 // the figure is pleased for a moment after a change
+  const figure = h('canvas', { class: 'figure', 'aria-hidden': 'true' });
   const name = h('input', { type: 'text', maxLength: 12, value: prefs.name, placeholder: t('name'), 'aria-label': t('name'), autocomplete: 'nickname',
     oninput: () => { prefs.name = cleanName(name.value); savePrefs(); }, onchange: onChange });
-  const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': t('color') });
-  const paint = () => swatches.replaceChildren(...COLORS.map((c, i) => {
-    const b = button('', () => { prefs.color = i; savePrefs(); paint(); paintPortrait(preview, i, 'happy'); onChange(); }, `swatch${i === prefs.color ? ' on' : ''}`, { role: 'radio', 'aria-checked': String(i === prefs.color), 'aria-label': c[prefs.lang] });
-    b.style.background = c.hex;
-    return b;
-  }));
-  paint();
-  return h('div', { class: 'identity' }, preview, h('div', {}, name, swatches));
+  const tabs = h('div', { class: 'seg tabs', role: 'tablist' });
+  const caption = h('p', { class: 'rail-name', 'aria-live': 'polite' });
+  const grid = h('div', { class: 'rail' });
+
+  const changed = () => { savePrefs(); cheer = performance.now() + 900; fill(); onChange(); };
+  const wear = (slot: Slot, i: number) => { prefs.look = packLook({ ...unpackLook(prefs.look), [slot]: i }); changed(); };
+
+  function fill() {
+    const now = unpackLook(prefs.look);
+    const scroll = grid.scrollTop;
+    tabs.replaceChildren(...(['color', ...SLOTS] as Tab[]).map((id) =>
+      button(t(`tab_${id}`), () => { tab = id; fill(); grid.scrollTop = 0; }, `chip${tab === id ? ' on' : ''}`, { role: 'tab', 'aria-selected': String(tab === id) })));
+    grid.className = `rail ${tab}`;
+    grid.setAttribute('role', 'radiogroup');
+    grid.setAttribute('aria-label', t(`tab_${tab}`));
+    if (tab === 'color') {
+      caption.textContent = COLORS[prefs.color][lang];
+      grid.replaceChildren(...COLORS.map((c, i) => {
+        const b = button('', () => { prefs.color = i; changed(); }, `swatch${i === prefs.color ? ' on' : ''}`, { role: 'radio', 'aria-checked': String(i === prefs.color), 'aria-label': c[lang] });
+        b.style.background = c.hex;
+        return b;
+      }));
+      return;
+    }
+    const slot: Slot = tab;
+    caption.textContent = ITEMS[slot][now[slot]][lang];
+    const body = slot === 'skin' || slot === 'wear';
+    grid.replaceChildren(...ITEMS[slot].map((item, i) => {
+      const cv = h('canvas', { 'aria-hidden': 'true' });
+      cv.style.width = slot === 'wear' ? '66px' : '52px'; cv.style.height = '62px';
+      // show the item on your own figure, without whatever would hide it
+      const look = packLook({ ...now, ...(body ? { hat: 0, face: 0 } : slot === 'face' ? { hat: 0 } : {}), [slot]: i });
+      // patterns cover helmet and suit; clothes are seen best from closer up
+      if (body) paintFigure(cv, prefs.color, look, 0, 'idle', slot === 'wear' ? -36 : -76, slot === 'wear' ? 40 : 52);
+      else paintPortrait(cv, prefs.color, 'idle', 0, false, look);
+      const on = now[slot] === i;
+      return button(cv, () => wear(slot, i), `tile${on ? ' on' : ''}`, { role: 'radio', 'aria-checked': String(on), 'aria-label': item[lang], title: item[lang] });
+    }));
+    grid.scrollTop = scroll;
+  }
+  fill();
+
+  const random = button(t('surprise'), () => { prefs.look = randomLook(Math.random); changed(); }, 'key small');
+  sheet(t('character'), h('div', { class: 'wardrobe-body' },
+    h('div', { class: 'mirror' }, figure, name, random),
+    h('div', { class: 'closet' }, tabs, caption, grid)));
+  modal.querySelector('.panel')!.classList.add('wardrobe');
+
+  const tick = () => {
+    if (!figure.isConnected) return;
+    const now = performance.now();
+    paintFigure(figure, prefs.color, prefs.look, now / 1000, now < cheer ? 'happy' : 'idle');
+    setTimeout(tick, 70);
+  };
+  requestAnimationFrame(tick);
 }
 
 /** Your name and suit, small in the header; tapping it opens the editor. */
 function characterChip(changed: () => void = () => {}) {
-  const chip = button('', () => sheet(t('character'), identity(() => { paint(); changed(); })), 'key small who', { 'aria-label': t('character') });
-  const paint = () => chip.replaceChildren(portrait(prefs.color, 22), h('span', {}, myName()));
+  const chip = button('', () => wardrobe(() => { paint(); changed(); }), 'key small who', { 'aria-label': t('character') });
+  const paint = () => chip.replaceChildren(portrait(prefs.color, 22, 'idle', false, prefs.look), h('span', {}, myName()));
   paint();
   return chip;
 }
@@ -358,7 +418,7 @@ function leaveMatch() {
 
 function startLocal(s: Settings, pref: RolePref) {
   enterMatch(() => {
-    const session = new LocalSession({ name: myName(), color: prefs.color, rolePref: pref, settings: s, lang: prefs.lang });
+    const session = new LocalSession({ name: myName(), color: prefs.color, look: prefs.look, rolePref: pref, settings: s, lang: prefs.lang });
     return new Play(playRoot, session, renderer, input, {
       quit: () => transition(() => { leaveMatch(); title(); }),
       again: () => startLocal(s, pref),
@@ -389,7 +449,7 @@ function lobbyBrowser(): { el: HTMLElement; quickJoin: () => Promise<void> } {
     if (!data.length) { list.replaceChildren(h('li', { class: 'empty' }, t('noLobbies'))); return; }
     list.replaceChildren(...data.map((l) => {
       const li = h('li', { class: joinable(l) ? '' : 'closed' },
-        portrait(l.color, 34),
+        portrait(l.color, 34, 'idle', false, l.look),
         h('div', {}, h('b', {}, t('lobbyOf', { p: l.host })),
           h('small', {}, `${l.mode === 'hide' ? `${t('modeHide')}, ` : ''}${t(l.humans === 1 ? 'lobbyCount1' : 'lobbyCount', { n: l.players, max: l.max, h: l.humans })}, ${l.lang === 'de' ? 'Deutsch' : 'English'}`)),
         joinable(l) ? button(t('join'), () => connect(l.code, false), 'key small') : h('span', { class: 'state' }, t(l.running ? 'lobbyRunning' : 'lobbyFull')));
@@ -579,7 +639,7 @@ function connect(code: string, create: boolean, open = false) {
     if (hosting) endLan();
     transition(() => { leaveMatch(); multiplayer(t(`err_${c}` as Key)); });
   };
-  const session: NetSession = new NetSession(serverAddress(), code, { name: myName(), color: prefs.color, lang: prefs.lang }, {
+  const session: NetSession = new NetSession(serverAddress(), code, { name: myName(), color: prefs.color, look: prefs.look, lang: prefs.lang }, {
     error: fail,
     status: (re) => (banner.hidden = !re),
     lobby: (s) => {
@@ -616,7 +676,7 @@ function lobby(session: NetSession, state: LobbyState) {
     const roster = h('ul', { class: 'roster' }, ...state.players.map((p) => {
       const tags = [p.isBot ? `🤖 ${t('bot')}` : `👤 ${p.host ? t('host') : t('human')}`, p.id === session.myId ? t('you') : '', p.connected ? '' : '…'];
       const li = h('li', { class: `${p.isBot ? 'is-bot' : 'is-human'}${p.connected ? '' : ' away'}` },
-        portrait(p.color, 28),
+        portrait(p.color, 28, 'idle', false, p.look),
         h('div', {}, h('b', {}, p.name), h('small', {}, tags.filter(Boolean).join(', '))),
         host && p.id !== session.myId ? button('✕', () => session.send({ t: 'remove', id: p.id }), 'key small', { 'aria-label': `${t('remove')} ${p.name}` }) : null);
       li.style.setProperty('--c', COLORS[p.color].hex);
@@ -646,7 +706,7 @@ function lobby(session: NetSession, state: LobbyState) {
           // the host of a WLAN lobby needs the address more than the label
           h('div', {}, h('span', {}, hosting?.addresses.length ? `${hosting.addresses[0]}:${hosting.port}` : t('roomCode')), h('strong', {}, state.code)),
           button(t('inviteShare'), () => (hosting ? showLanInvite(state.code) : invite(state.code)), 'key small primary')),
-        characterChip(() => session.send({ t: 'profile', name: myName(), color: prefs.color })),
+        characterChip(() => session.send({ t: 'profile', name: myName(), color: prefs.color, look: prefs.look })),
       ],
       body: [h('div', { class: 'columns' },
         h('div', {},

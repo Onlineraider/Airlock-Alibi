@@ -4,6 +4,7 @@
 import { Game } from './game';
 import { BotDirector } from './bots/director';
 import { COLORS, DEFAULT_SETTINGS, PERSONALITIES, cleanName, maxImpostorsFor, sanitizeSettings } from './constants';
+import { cleanLook, randomLook } from './looks';
 import type { ClientMsg, ErrorCode, LobbyListing, LobbyState, ServerMsg } from './protocol';
 import type { Difficulty, Lang, Personality, PlayerSpec, Settings } from './types';
 
@@ -15,6 +16,7 @@ interface Seat {
   id: number;
   name: string;
   color: number;
+  look: number;
   isBot: boolean;
   personality: Personality;
   token: string;
@@ -136,7 +138,7 @@ export class RoomCore {
         this.seats = this.seats.filter((s) => s !== bot);
       }
       seat = {
-        id: this.nextId++, name: this.uniqueName(cleanName(m.name) || 'Crew'), color: this.freeColor(Number(m.color)), isBot: false,
+        id: this.nextId++, name: this.uniqueName(cleanName(m.name) || 'Crew'), color: this.freeColor(Number(m.color)), look: cleanLook(m.look), isBot: false,
         personality: PERSONALITIES[0], token: newToken(), lang, ws: null, lostAt: 0, chatKey: '', ip,
       };
       this.seats.push(seat);
@@ -197,6 +199,7 @@ export class RoomCore {
         if (this.game) break;
         seat.name = this.uniqueName(cleanName(m.name) || seat.name, seat.id);
         seat.color = this.freeColor(Number(m.color), seat.id) ?? seat.color;
+        seat.look = cleanLook(m.look);
         this.broadcastLobby();
         break;
       case 'settings':
@@ -215,7 +218,7 @@ export class RoomCore {
           const free = BOT_NAMES.filter((n) => !used.has(n.toLowerCase()));
           const id = this.nextId++;
           this.seats.push({
-            id, name: free[Math.floor(Math.random() * free.length)] ?? `Bot ${id}`, color: this.freeColor(Math.floor(Math.random() * COLORS.length)), isBot: true,
+            id, name: free[Math.floor(Math.random() * free.length)] ?? `Bot ${id}`, color: this.freeColor(Math.floor(Math.random() * COLORS.length)), look: randomLook(Math.random), isBot: true,
             personality: PERSONALITIES[(id + Math.floor(Math.random() * 7)) % PERSONALITIES.length], token: '', lang: seat.lang, ws: null, lostAt: 0, chatKey: '', ip: '',
           });
         } while (m.fill);
@@ -258,7 +261,7 @@ export class RoomCore {
 
   private start(host: Seat) {
     if (this.seats.length < 4) { this.send(host.ws, { t: 'error', code: 'needPlayers' }); return; }
-    const specs: PlayerSpec[] = this.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, isBot: s.isBot, personality: s.isBot ? s.personality : undefined }));
+    const specs: PlayerSpec[] = this.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, look: s.look, isBot: s.isBot, personality: s.isBot ? s.personality : undefined }));
     const settings = { ...this.settings, impostors: Math.min(this.settings.impostors, maxImpostorsFor(specs.length)) };
     const game = new Game({ settings, players: specs, lang: host.lang });
     this.game = game;
@@ -376,7 +379,7 @@ export class RoomCore {
       code: this.code,
       settings: this.settings,
       running: !!this.game,
-      players: this.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, isBot: s.isBot, connected: s.isBot || !!s.ws, host: s.id === this.host })),
+      players: this.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, look: s.look, isBot: s.isBot, connected: s.isBot || !!s.ws, host: s.id === this.host })),
     };
     for (const s of this.seats) if (s.ws) this.send(s.ws, { t: 'lobby', state });
     this.announce();
@@ -387,7 +390,7 @@ export class RoomCore {
     const humans = this.seats.filter((s) => !s.isBot && s.ws);
     const host = humans.find((s) => s.id === this.host) ?? humans[0];
     const listing: LobbyListing | null = this.settings.isPublic && host ? {
-      code: this.code, host: host.name, color: host.color, lang: host.lang,
+      code: this.code, host: host.name, color: host.color, look: host.look, lang: host.lang,
       players: this.seats.length, humans: this.seats.filter((s) => !s.isBot).length,
       max: this.settings.maxPlayers, running: !!this.game, mode: this.settings.mode,
     } : null;

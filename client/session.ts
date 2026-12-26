@@ -6,6 +6,7 @@ import type { Action, GameEvent, Lang, PlayerSpec, RolePref, Settings, View } fr
 import type { ClientMsg, ErrorCode, LobbyListing, LobbyState, ServerMsg } from '../shared/protocol';
 import { CODE_ALPHABET } from '../shared/protocol';
 import { Rng } from '../shared/rng';
+import { randomLook } from '../shared/looks';
 
 export interface Session {
   readonly online: boolean;
@@ -28,14 +29,14 @@ export class LocalSession implements Session {
   private director: BotDirector;
   readonly myId = 1;
 
-  constructor(opts: { name: string; color: number; rolePref: RolePref; settings: Settings; lang: Lang; spectate?: boolean }) {
+  constructor(opts: { name: string; color: number; look?: number; rolePref: RolePref; settings: Settings; lang: Lang; spectate?: boolean }) {
     const rng = new Rng();
     const colors = rng.shuffle(COLORS.map((_, i) => i).filter((i) => i !== opts.color));
     const names = rng.shuffle([...BOT_NAMES]).filter((n) => n.toLowerCase() !== opts.name.toLowerCase());
     const kinds = rng.shuffle([...PERSONALITIES]);
-    const specs: PlayerSpec[] = [{ id: 1, name: opts.name, color: opts.color, isBot: !!opts.spectate, rolePref: opts.rolePref }];
+    const specs: PlayerSpec[] = [{ id: 1, name: opts.name, color: opts.color, look: opts.look ?? randomLook(Math.random), isBot: !!opts.spectate, rolePref: opts.rolePref }];
     for (let i = 0; i < opts.settings.botCount; i++) {
-      specs.push({ id: i + 2, name: names[i], color: colors[i], isBot: true, personality: kinds[i % kinds.length] });
+      specs.push({ id: i + 2, name: names[i], color: colors[i], look: randomLook(Math.random), isBot: true, personality: kinds[i % kinds.length] });
     }
     const settings = { ...opts.settings, impostors: Math.min(opts.settings.impostors, maxImpostorsFor(specs.length)) };
     this.game = new Game({ settings, players: specs, lang: opts.lang });
@@ -119,7 +120,7 @@ export class NetSession implements Session {
   private token = '';
   private everJoined = false;
 
-  constructor(private server: string, readonly code: string, private profile: { name: string; color: number; lang: Lang }, private h: NetHandlers, private create: boolean, private open = false) {
+  constructor(private server: string, readonly code: string, private profile: { name: string; color: number; look?: number; lang: Lang }, private h: NetHandlers, private create: boolean, private open = false) {
     // sessionStorage: a reload of this tab reclaims the seat, a second tab gets its own
     try { this.token = sessionStorage.getItem(tokenKey(code)) ?? ''; } catch { /* ignore */ }
     this.connect();

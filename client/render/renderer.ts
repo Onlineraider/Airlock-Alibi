@@ -7,6 +7,8 @@ import { baseGrid, WALL } from '../../shared/nav';
 import { GRID_H, GRID_W } from '../../shared/map';
 import { prefs } from '../prefs';
 import { drawBody, drawChar, drawGhost, type Mood } from './chars';
+import { hatInfo } from './outfits';
+import { unpackLook } from '../../shared/looks';
 import { paintStatic } from './mapart';
 import { drawAmbient, drawRunway, paintSpace } from './ambient';
 
@@ -191,7 +193,7 @@ export class Renderer {
 
     for (const b of v.bodies) {
       if (!onScreen(b.x, b.y)) continue;
-      c.save(); c.translate(b.x, b.y); drawBody(c, b.color, f.time); c.restore();
+      c.save(); c.translate(b.x, b.y); drawBody(c, b.color, f.time, b.look); c.restore();
     }
 
     // characters, drawn back to front
@@ -265,7 +267,7 @@ export class Renderer {
     c.save();
     c.translate(a.x, a.y + 15);
     c.globalAlpha = a.vis;
-    if (dead) drawGhost(c, p.color, f.time, a.facing);
+    if (dead) drawGhost(c, p.color, f.time, a.facing, p.look);
     else {
       let mood: Mood = 'idle';
       if (v.phase === 'over' && v.over) mood = (v.over.roles[id] === v.over.winner) ? 'happy' : 'shock';
@@ -284,7 +286,7 @@ export class Renderer {
         c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2;
         c.beginPath(); c.ellipse(0, 1, 22, 8.5, 0, 0, Math.PI * 2); c.stroke();
       }
-      drawChar(c, { color: p.color, t: f.time, walk: a.walk, moving, facing: a.facing, mood });
+      drawChar(c, { color: p.color, outfit: p.look, t: f.time, walk: a.walk, moving, facing: a.facing, mood });
       if (p.scanning) {
         const y = -((f.time * 70) % 80);
         c.strokeStyle = '#6fe3d0'; c.lineWidth = 3;
@@ -310,7 +312,10 @@ export class Renderer {
       const self = p.id === v.you.id;
       if (!a || p.left || (!self && !p.visible) || (self && v.you.vent)) continue;
       const x = (a.x - this.cam.x) * zoom + this.w / 2 + sx;
-      const y = (a.y - 68 - this.cam.y) * zoom + this.h / 2 + sy;
+      // tall hats push the name up
+      const hat = unpackLook(p.look).hat;
+      const rise = hat ? Math.max(0, -hatInfo(hat).top - 74) : 0;
+      const y = (a.y - 68 - rise - this.cam.y) * zoom + this.h / 2 + sy;
       if (x < -60 || x > this.w + 60 || y < -20 || y > this.h + 20) continue;
       const imp = p.imp && !(self && v.over);
       c.globalAlpha = a.vis * ((self ? !v.you.alive : !p.alive) ? 0.6 : 1);

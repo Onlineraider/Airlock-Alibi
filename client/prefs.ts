@@ -4,6 +4,7 @@ export interface Prefs {
   lang: Lang;
   name: string;
   color: number;
+  look: number;
   music: number;
   sfx: number;
   ambience: number;
@@ -22,6 +23,7 @@ const defaults: Prefs = {
   lang: typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('de') ? 'de' : 'en',
   name: '',
   color: 0,
+  look: 0,
   music: 0.55,
   sfx: 0.8,
   ambience: 0.6,

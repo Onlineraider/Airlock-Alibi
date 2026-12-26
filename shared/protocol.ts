@@ -1,13 +1,13 @@
 import type { Action, Difficulty, GameEvent, Lang, Settings, View } from './types';
 
-export interface LobbyPlayer { id: number; name: string; color: number; isBot: boolean; connected: boolean; host: boolean; }
+export interface LobbyPlayer { id: number; name: string; color: number; look?: number; isBot: boolean; connected: boolean; host: boolean; }
 export interface LobbyState { code: string; players: LobbyPlayer[]; settings: Settings; running: boolean; }
 /** One line of the public lobby list. */
-export interface LobbyListing { code: string; host: string; color: number; lang: Lang; players: number; humans: number; max: number; running: boolean; mode?: 'classic' | 'hide'; }
+export interface LobbyListing { code: string; host: string; color: number; look?: number; lang: Lang; players: number; humans: number; max: number; running: boolean; mode?: 'classic' | 'hide'; }
 
 export type ClientMsg =
-  | { t: 'hello'; name: string; color: number; lang: Lang; token?: string; create?: boolean; open?: boolean }
-  | { t: 'profile'; name: string; color: number }
+  | { t: 'hello'; name: string; color: number; look?: number; lang: Lang; token?: string; create?: boolean; open?: boolean }
+  | { t: 'profile'; name: string; color: number; look?: number }
   | { t: 'settings'; settings: Partial<Settings> }
   | { t: 'addBot'; difficulty?: Difficulty; fill?: boolean }
   | { t: 'remove'; id: number }

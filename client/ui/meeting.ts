@@ -217,7 +217,7 @@ export class MeetingUI {
       const silenced = muted.has(msg.from);
       row.hidden = silenced;
       this.log.appendChild(row);
-      paintPortrait(face, p.color, 'idle', 0, msg.ghost);
+      paintPortrait(face, p.color, 'idle', 0, msg.ghost, p.look);
       if (stick) this.log.scrollTop = this.log.scrollHeight;
       if (silenced) continue;
       const card = this.cards.get(msg.from);
@@ -258,7 +258,7 @@ export class MeetingUI {
       const mood: Mood = !p.alive ? 'dead' : c.accused > now ? 'shock' : c.talk > now ? (Math.floor(time * 7) % 2 ? 'happy' : 'idle') : c.el.classList.contains('picked') ? 'sus' : 'idle';
       c.el.classList.toggle('talking', c.talk > now);
       const key = mood === 'idle' && p.alive ? `${mood}${Math.floor(time * 12)}` : mood;
-      if (c.lastMood !== key) { c.lastMood = key; paintPortrait(c.face, p.color, mood, time, !p.alive); }
+      if (c.lastMood !== key) { c.lastMood = key; paintPortrait(c.face, p.color, mood, time, !p.alive, p.look); }
     }
     this.anim = window.setTimeout(this.animate, 90);
   };

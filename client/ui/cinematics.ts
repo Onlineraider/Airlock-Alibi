@@ -14,7 +14,7 @@ function stage(cls: string, ...children: (Node | string | null)[]) {
 }
 
 /** A row of animated technicians. Returns the element and a stop function. */
-function lineup(members: { color: number; name: string; mood: Mood; you?: boolean; dead?: boolean }[], size: number) {
+function lineup(members: { color: number; look?: number; name: string; mood: Mood; you?: boolean; dead?: boolean }[], size: number) {
   const faces: HTMLCanvasElement[] = [];
   const row = h('div', { class: 'lineup' }, ...members.map((m, i) => {
     const cv = h('canvas', { class: 'face' });
@@ -27,7 +27,7 @@ function lineup(members: { color: number; name: string; mood: Mood; you?: boolea
   let timer = 0;
   const tick = () => {
     if (!row.isConnected) { if (timer) return; }
-    members.forEach((m, i) => paintPortrait(faces[i], m.color, m.mood, performance.now() / 1000 + i, m.dead));
+    members.forEach((m, i) => paintPortrait(faces[i], m.color, m.mood, performance.now() / 1000 + i, m.dead, m.look));
     timer = window.setTimeout(tick, 80);
   };
   requestAnimationFrame(tick);
@@ -42,7 +42,7 @@ function hideReveal(view: View): Cine {
   const seeker = view.players.find((p) => p.id === view.hide!.seeker)!;
   const members = view.players
     .filter((p) => !p.left && (seeking ? p.id !== me.id : p.id === seeker.id || p.id === me.id))
-    .map((p) => ({ color: p.color, name: p.name, mood: (p.id === seeker.id ? 'angry' : seeking ? 'idle' : 'shock') as Mood, you: p.id === me.id }));
+    .map((p) => ({ color: p.color, look: p.look, name: p.name, mood: (p.id === seeker.id ? 'angry' : seeking ? 'idle' : 'shock') as Mood, you: p.id === me.id }));
   const line = lineup(members, members.length > 7 ? 48 : 76);
   audio.reveal(seeking);
   const el = stage(seeking ? 'reveal imp' : 'reveal crew',
@@ -61,7 +61,7 @@ export function revealCine(view: View): Cine {
   const members = view.players
     .filter((p) => !p.left && (imp ? p.imp : true))
     .sort((a, b) => (a.id === me.id ? -1 : b.id === me.id ? 1 : 0))
-    .map((p) => ({ color: p.color, name: p.name, mood: (imp ? 'angry' : 'idle') as Mood, you: p.id === me.id }));
+    .map((p) => ({ color: p.color, look: p.look, name: p.name, mood: (imp ? 'angry' : 'idle') as Mood, you: p.id === me.id }));
   const line = lineup(members, members.length > 7 ? 48 : 68);
   const impCount = view.players.filter((p) => p.imp).length;
   audio.reveal(imp);
@@ -78,8 +78,8 @@ export function meetingCine(view: View): Cine {
   const m = view.meeting!;
   const find = (id: number) => view.players.find((p) => p.id === id)!;
   const caller = find(m.caller);
-  const members: { color: number; name: string; mood: Mood; dead?: boolean }[] = [{ color: caller.color, name: caller.name, mood: m.reason === 'body' ? 'shock' : 'angry' }];
-  if (m.reason === 'body' && m.bodyId !== null) members.push({ color: find(m.bodyId).color, name: find(m.bodyId).name, mood: 'dead', dead: true });
+  const members: { color: number; look?: number; name: string; mood: Mood; dead?: boolean }[] = [{ color: caller.color, look: caller.look, name: caller.name, mood: m.reason === 'body' ? 'shock' : 'angry' }];
+  if (m.reason === 'body' && m.bodyId !== null) members.push({ color: find(m.bodyId).color, look: find(m.bodyId).look, name: find(m.bodyId).name, mood: 'dead', dead: true });
   const line = lineup(members, 96);
   if (m.reason === 'body') audio.report(); else audio.button();
   const el = stage(`alert ${m.reason}`,
@@ -90,7 +90,9 @@ export function meetingCine(view: View): Cine {
   return { el, dispose: () => { line.stop(); el.remove(); } };
 }
 
-export function deathCine(killerColor: number, victimColor: number): Cine {
+type Dressed = { color: number; look?: number };
+
+export function deathCine(killer: Dressed, victim: Dressed): Cine {
   const canvas = h('canvas');
   const el = stage('death', canvas);
   let raf = 0;
@@ -103,11 +105,11 @@ export function deathCine(killerColor: number, victimColor: number): Cine {
     c.translate(w / 2, hh / 2 + 70 * s);
     const jitter = k > 0.45 && k < 1.2 && prefs.shake ? () => (Math.random() - 0.5) * 5 * s : () => 0;
     c.save(); c.translate(-80 * s - Math.max(0, 0.45 - k) * 300 * s, 0); c.scale(s * 2, s * 2);
-    drawChar(c, { color: killerColor, t: k, facing: 1, mood: 'angry' }); c.restore();
+    drawChar(c, { color: killer.color, outfit: killer.look, t: k, facing: 1, mood: 'angry' }); c.restore();
     c.save(); c.translate(80 * s + jitter(), jitter());
     if (k > 1.2) { const f = Math.min(1, (k - 1.2) * 3); c.rotate(f * 1.35); c.translate(0, f * 14 * s); }
     c.scale(s * 2, s * 2);
-    drawChar(c, { color: victimColor, t: k, facing: -1, mood: k < 0.45 ? 'shock' : 'dead' }); c.restore();
+    drawChar(c, { color: victim.color, outfit: victim.look, t: k, facing: -1, mood: k < 0.45 ? 'shock' : 'dead' }); c.restore();
     if (k > 0.45 && k < 1.2) {
       for (let n = 0; n < 3; n++) {
         c.strokeStyle = n === 1 ? '#fff' : '#8fe8ff'; c.lineWidth = (n === 1 ? 2 : 4) * s;
@@ -171,7 +173,7 @@ export function ejectCine(view: View, info: EjectInfo): Cine {
       const x = hull * 0.4 + f * (w + 100 - hull * 0.4);
       const y = hh * 0.45 + Math.sin(f * 5) * 16 * s - f * 30;
       c.save(); c.translate(x, y); c.rotate(f * 9); c.scale(s * 1.8 * (1 - f * 0.25), s * 1.8 * (1 - f * 0.25)); c.translate(0, 35);
-      drawChar(c, { color: p.color, t: k, shadow: false, mood: k < 1.6 ? 'shock' : 'closed' });
+      drawChar(c, { color: p.color, outfit: p.look, t: k, shadow: false, mood: k < 1.6 ? 'shock' : 'closed' });
       c.restore();
       for (let i = 0; i < 26; i++) {
         const q = (k * 1.4 + i / 26) % 1;
@@ -194,8 +196,8 @@ export function endCine(view: View, opts: { again: (() => void) | null; againLab
   const won = view.you.role === over.winner;
   const team = view.players.filter((p) => over.roles[p.id] === over.winner);
   const losers = view.players.filter((p) => over.roles[p.id] !== over.winner);
-  const line = lineup(team.map((p) => ({ color: p.color, name: p.name, mood: 'happy' as Mood, you: p.id === view.you.id })), team.length > 6 ? 56 : 76);
-  const other = lineup(losers.map((p) => ({ color: p.color, name: `${p.name}`, mood: 'shock' as Mood, you: p.id === view.you.id })), 36);
+  const line = lineup(team.map((p) => ({ color: p.color, look: p.look, name: p.name, mood: 'happy' as Mood, you: p.id === view.you.id })), team.length > 6 ? 56 : 76);
+  const other = lineup(losers.map((p) => ({ color: p.color, look: p.look, name: `${p.name}`, mood: 'shock' as Mood, you: p.id === view.you.id })), 36);
   audio.stinger(won);
   const confetti = h('div', { class: 'confetti', 'aria-hidden': 'true' });
   if (won && prefs.shake) {

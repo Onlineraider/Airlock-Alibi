@@ -70,6 +70,7 @@ export class Game {
       id: s.id,
       name: s.name,
       color: s.color,
+      look: s.look,
       isBot: s.isBot,
       botControlled: s.isBot,
       left: false,
@@ -262,7 +263,7 @@ export class Game {
     t.alive = false;
     t.activeTask = null;
     t.scanning = 0;
-    this.bodies.push({ id: t.id, x: t.x, y: t.y, room: placeAt(t.x, t.y).room, time: this.time, color: t.color });
+    this.bodies.push({ id: t.id, x: t.x, y: t.y, room: placeAt(t.x, t.y).room, time: this.time, color: t.color, look: t.look });
     p.x = t.x; p.y = t.y;
     this.bumpPos(p);
     p.killCd = this.hide ? this.catchPause : this.settings.killCooldown;
@@ -729,7 +730,7 @@ export class Game {
       const visible = meetingLike || this.phase === 'reveal' || this.phase === 'over' || this.canSee(me, p);
       const dead = me.alive ? this.knownDead.has(p.id) : !p.alive;
       return {
-        id: p.id, name: p.name, color: p.color, isBot: p.isBot, botControlled: p.botControlled, left: p.left,
+        id: p.id, name: p.name, color: p.color, look: p.look, isBot: p.isBot, botControlled: p.botControlled, left: p.left,
         alive: !dead,
         visible,
         x: visible ? Math.round(p.x) : 0,

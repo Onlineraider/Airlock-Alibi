@@ -91,11 +91,29 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .card:focus-vi
 .stepper output { min-width: 64px; text-align: center; font: 800 18px var(--display); }
 input[type=text] { font: 700 17px var(--body); background: var(--ink); color: var(--text); border: 2px solid var(--edge); border-radius: 10px; padding: 10px 12px; min-height: 46px; width: 100%; }
 input[type=range] { width: min(240px, 55vw); accent-color: var(--amber); height: 32px; }
-.identity { display: flex; gap: 14px; align-items: center; margin: 4px 0 10px; }
-.identity > div { flex: 1; min-width: 0; }
-.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 8px; }
-.swatch { height: 30px; border-radius: 8px; border: 2px solid var(--ink); }
-.swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--amber); }
+/* wardrobe: you on the left, the clothes rail on the right */
+#modal .panel.wardrobe { width: min(780px, 100%); }
+.wardrobe-body { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; align-items: start; }
+.mirror { display: flex; flex-direction: column; gap: 8px; }
+.figure { width: 100%; height: clamp(96px, 100vh - 240px, 210px); background: radial-gradient(closest-side at 50% 62%, #3a4a86, var(--ink)); border-radius: 14px; }
+.closet { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.closet .tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
+.closet .tabs .chip { flex: 1 0 auto; }
+.rail-name { color: var(--amber); font: 800 16px var(--display); }
+.rail { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 8px; align-content: start; height: clamp(120px, 100vh - 190px, 290px); overflow: auto; overscroll-behavior: contain; padding: 3px; }
+.rail.wear { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
+.rail.color { grid-template-columns: repeat(4, 1fr); grid-auto-rows: 54px; }
+.tile { display: grid; place-items: center; min-height: 70px; padding: 2px; background: var(--ink); border: 2px solid var(--edge); border-radius: 10px; cursor: pointer; }
+.swatch { border-radius: 10px; border: 2px solid var(--ink); cursor: pointer; }
+.tile.on, .swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--amber); }
+.key.dress { align-self: flex-start; margin-top: 10px; }
+@media (max-width: 600px) {
+  .wardrobe-body { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .mirror { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-content: end; align-items: end; }
+  .mirror .figure { grid-row: span 2; height: 130px; }
+  .closet .tabs { flex-wrap: wrap; }
+  .rail { height: clamp(150px, 100vh - 390px, 420px); }
+}
 details { margin-top: 8px; }
 summary { cursor: pointer; font-family: var(--display); color: var(--cyan); padding: 8px 0; }
 .prose h3 { color: var(--amber); }
@@ -383,6 +401,13 @@ input[type=text].code { flex: 1; min-width: 0; text-align: center; letter-spacin
   .top-left { width: 46vw; }
   .banner { top: 66px; max-width: 94vw; }
   .where { display: none; }
+}
+/* a small phone held sideways: title and menu stay next to each other */
+@media (max-width: 700px) and (orientation: landscape) {
+  .title-screen { flex-direction: row; justify-content: space-between; text-align: left; }
+  .title-screen nav { width: min(300px, 48%); }
+  .hero { justify-content: flex-start; }
+  .key.dress { align-self: flex-start; }
 }
 @media (max-height: 500px) {
   .brand h1 { font-size: 52px; }

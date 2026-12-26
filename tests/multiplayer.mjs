@@ -61,6 +61,13 @@ async function lobbyRules() {
   check(host.lobby.players[0].host && !host.lobby.players[1].host, 'creator is host');
   check(new Set(host.lobby.players.map((p) => p.name)).size === 2, 'names are unique');
   check(new Set(host.lobby.players.map((p) => p.color)).size === 2, 'colors are unique');
+  const outfit = (1 << 0) | (3 << 6) | (5 << 12) | (1 << 18);
+  guest.send({ t: 'profile', name: 'Bea', color: 4, look: outfit });
+  await sleep(300);
+  check(host.lobby.players[1].look === outfit, 'the others see what you wear');
+  guest.send({ t: 'profile', name: 'Bea', color: 4, look: 'nonsense' });
+  await sleep(300);
+  check(host.lobby.players[1].look === 0, 'a made-up outfit is ignored');
   guest.send({ t: 'settings', settings: { killCooldown: 10 } });
   guest.send({ t: 'addBot' });
   guest.send({ t: 'start' });

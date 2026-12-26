@@ -419,7 +419,7 @@ export class Play {
     }
     if (this.prevAlive && !v.you.alive && this.killedBy !== null) {
       const k = v.players.find((p) => p.id === this.killedBy), me = v.players.find((p) => p.id === v.you.id);
-      if (k && me && v.phase !== 'over') { this.closeGame(); this.death = deathCine(k.color, me.color); this.overlays.appendChild(this.death.el); }
+      if (k && me && v.phase !== 'over') { this.closeGame(); this.death = deathCine(k, me); this.overlays.appendChild(this.death.el); }
       this.killedBy = null;
     }
     this.prevAlive = v.you.alive;

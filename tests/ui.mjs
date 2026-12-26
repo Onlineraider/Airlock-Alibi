@@ -51,8 +51,8 @@ for (const size of SIZES) {
   await page.goto(URL_);
 
   const t = size.lang === 'de'
-    ? { single: 'Einzelspieler', multi: 'Mehrspieler', settings: 'Einstellungen', back: 'Zurück', rules: 'Alle Regeln', done: 'Fertig', me: 'Deine Figur', lan: 'WLAN', quick: 'Sofort spielen', menu: 'Menü', resume: 'Weiterspielen', quit: 'Zum Hauptmenü' }
-    : { single: 'Singleplayer', multi: 'Multiplayer', settings: 'Settings', back: 'Back', rules: 'All rules', done: 'Done', me: 'Your character', lan: 'Wi-Fi', quick: 'Play now', menu: 'Menu', resume: 'Keep playing', quit: 'Quit to title' };
+    ? { single: 'Einzelspieler', multi: 'Mehrspieler', settings: 'Einstellungen', back: 'Zurück', rules: 'Alle Regeln', done: 'Fertig', me: 'Deine Figur', lan: 'WLAN', tabs: ['Farbe', 'Muster', 'Kleidung', 'Kopf', 'Extras'], hat: 'Zylinder', quick: 'Sofort spielen', menu: 'Menü', resume: 'Weiterspielen', quit: 'Zum Hauptmenü' }
+    : { single: 'Singleplayer', multi: 'Multiplayer', settings: 'Settings', back: 'Back', rules: 'All rules', done: 'Done', me: 'Your character', lan: 'Wi-Fi', tabs: ['Colour', 'Pattern', 'Clothes', 'Head', 'Extras'], hat: 'Top hat', quick: 'Play now', menu: 'Menu', resume: 'Keep playing', quit: 'Quit to title' };
   const click = (name) => page.getByRole('button', { name, exact: true }).or(page.getByRole('tab', { name, exact: true })).first().click();
   const look = async (label, scope) => {
     const problems = await audit(page, scope);
@@ -61,6 +61,16 @@ for (const size of SIZES) {
   };
 
   await look('title');
+  // the wardrobe: every rail, and a choice that sticks
+  await click(t.me);
+  for (const tab of t.tabs) {
+    await click(tab);
+    await look(`wardrobe-${tab}`, '#modal');
+  }
+  await click(t.tabs[3]);
+  await page.getByRole('radio', { name: t.hat, exact: true }).click();
+  check((await page.evaluate(() => (JSON.parse(localStorage.getItem('airlock-alibi:prefs')).look >> 12) & 63)) === 5, `${size.name}: the chosen hat is saved`);
+  await click(t.done);
   await click(t.single);
   await look('setup');
   await click(t.rules);
