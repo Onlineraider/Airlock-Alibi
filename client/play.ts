@@ -4,6 +4,7 @@ import { KILL_RANGE, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../shared/const
 import { BUTTON, FIX_STATIONS, TILE, VENTS, WORLD_H, WORLD_W, roomAt, roomName, station, taskType, vent, type FixStation } from '../shared/map';
 import { Nav } from '../shared/nav';
 import { audio } from './audio';
+import { nativeApp } from './lanhost';
 import { prefs, savePrefs } from './prefs';
 import { t } from './i18n';
 import type { Input, Key } from './input';
@@ -99,7 +100,7 @@ export class Play {
     this.clockSub = h('span');
     this.clock = h('div', { class: 'hide-clock', hidden: true }, this.clockTime, this.clockSub);
     this.blindfold = h('div', { class: 'blindfold', hidden: true }, h('p'), h('b'));
-    this.dangerEl = h('div', { class: 'danger', 'aria-hidden': 'true' });
+    this.dangerEl = h('div', { class: 'dread', 'aria-hidden': 'true' });
 
     const action = (key: string, label: string, hot: string, run: () => void) => {
       const ic = h('span', { class: 'ic', html: icon(key) });
@@ -275,15 +276,15 @@ export class Play {
 
   private toggleMenu() {
     if (this.menuEl) { this.menuEl.remove(); this.menuEl = null; return; }
-    const slider = (label: string, key: 'music' | 'sfx' | 'ambience') => h('label', { class: 'field' }, label,
+    const slider = (label: string, key: 'music' | 'sfx' | 'ambience') => h('label', { class: 'field slider' }, h('span', {}, label),
       h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(prefs[key]), oninput: (e: Event) => { prefs[key] = Number((e.target as HTMLInputElement).value); audio.applyVolume(); savePrefs(); } }));
     this.menuEl = h('div', { class: 'overlay' },
-      h('div', { class: 'panel narrow' },
+      h('div', { class: 'panel game-menu' },
         h('h2', {}, t('menu')),
         slider(t('music'), 'music'), slider(t('sfx'), 'sfx'), slider(t('ambience'), 'ambience'),
-        h('div', { class: 'col' },
+        h('div', { class: 'menu-actions' },
           button(t('resume'), () => this.toggleMenu(), 'key primary'),
-          document.fullscreenEnabled ? button(t('fullscreen'), () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }, 'key') : null,
+          document.fullscreenEnabled && !nativeApp() ? button(t('fullscreen'), () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }, 'key') : null,
           button(t('quit'), () => this.callbacks.quit(), 'key danger'))));
     this.overlays.appendChild(this.menuEl);
     this.input.clear();

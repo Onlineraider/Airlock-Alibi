@@ -217,7 +217,7 @@ export function endCine(view: View, opts: { again: (() => void) | null; againLab
       h('div', { class: 'stats' }, ...(view.hide
         ? [stat(t('sum_caught'), view.stats.kills), stat(t('sum_survivors'), view.players.filter((p) => p.alive && !p.left && over.roles[p.id] === 'crew').length), stat(t('sum_tasks'), view.stats.tasksDone)]
         : [stat(t('sum_kills'), view.stats.kills), stat(t('sum_meetings'), view.stats.meetings), stat(t('sum_tasks'), view.stats.tasksDone)])),
-      h('div', { class: 'row' },
+      h('div', { class: 'row end-actions' },
         opts.again ? button(opts.againLabel, opts.again, 'key primary') : h('p', { class: 'dim' }, t('waitAgain')),
         button(t('quit'), opts.quit, 'key'))));
   return { el, dispose: () => { line.stop(); other.stop(); el.remove(); } };

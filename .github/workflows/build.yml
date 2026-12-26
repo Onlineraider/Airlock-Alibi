@@ -42,10 +42,12 @@ jobs:
           node tests/hidemp.mjs
         env:
           WRANGLER_SEND_METRICS: 'false'
-      - name: WLAN play through the app's server
+      - name: Menus at phone and desktop size
         run: |
           npx playwright install --with-deps chromium
-          node tests/lan.mjs
+          node tests/ui.mjs
+      - name: WLAN play through the app's server
+        run: node tests/lan.mjs
       - name: Server log
         if: failure()
         run: cat wrangler.log || true

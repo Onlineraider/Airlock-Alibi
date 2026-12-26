@@ -31,10 +31,10 @@ Die App enthält das komplette Spiel. Einzelspieler und WLAN-Spiel gehen ohne In
 **Installieren:** `airlock-alibi.apk` auf dem Handy herunterladen und antippen. Android fragt einmal, ob Apps aus dieser Quelle installiert werden dürfen.
 
 **Im WLAN spielen:**
-1. In der App **Mehrspieler → Lobby auf diesem Gerät hosten**.
-2. Die Lobby zeigt einen QR-Code und eine Adresse wie `192.168.0.12:8765`.
+1. In der App **Mehrspieler → WLAN → Lobby starten**.
+2. **Einladen** zeigt einen QR-Code und eine Adresse wie `192.168.0.12:8765`.
 3. Andere im selben WLAN (oder im Hotspot deines Handys) scannen den Code oder öffnen die Adresse im Browser. Dafür brauchen sie keine App, iPhone und PC gehen auch.
-4. Wer die App hat, gibt die Adresse unter **Mehrspieler → Im WLAN spielen** ein und tippt **Verbinden**.
+4. Wer die App hat, gibt die Adresse unter **Mehrspieler → WLAN** ein und tippt **Verbinden**.
 
 Das Handy des Hosts ist dabei der Server. **Die App muss im Vordergrund bleiben**, sonst hält Android das Spiel an. Verlässt der Host die Lobby, endet sie für alle. Manche Gäste-WLANs verbieten Verbindungen zwischen Geräten, dann hilft der Hotspot. Die Verbindung im WLAN ist unverschlüsselt.
 
@@ -127,7 +127,7 @@ window.AIRLOCK_CONFIG = {
 };
 ```
 
-Spieler müssen deshalb nichts eintragen. Ändert sich die Adresse, passt du `config.js` auf dem Webspace an (bzw. `public/config.js` und baust neu). Unter **Mehrspieler → Server-Adresse** kann man im eigenen Browser auch eine andere eintragen.
+Spieler müssen deshalb nichts eintragen. Ändert sich die Adresse, passt du `config.js` auf dem Webspace an (bzw. `public/config.js` und baust neu). Unter **Einstellungen → Erweitert** kann man im eigenen Browser auch eine andere eintragen.
 
 ## 6. Variablen
 
@@ -149,18 +149,18 @@ npm run dev:web      # http://localhost:8080
 npm run dev:server   # zweites Terminal: Mehrspieler auf localhost:8787
 ```
 
-Beim lokalen Testen trägst du unter **Server-Adresse** `localhost:8787` ein, sonst verbindet sich das Spiel mit dem echten Server.
+Beim lokalen Testen trägst du unter **Einstellungen → Erweitert** `localhost:8787` ein, sonst verbindet sich das Spiel mit dem echten Server.
 
 ## 8. Lobby erstellen und beitreten
 
 **Öffentlich (für alle sichtbar):**
-1. **Mehrspieler** öffnen, Namen und Farbe wählen.
-2. **Öffentliche Lobby erstellen.** Sie erscheint bei allen in der Liste „Öffentliche Lobbys“.
+1. **Mehrspieler** öffnen. Name und Farbe änderst du oben rechts.
+2. **Lobby erstellen → Öffentlich.** Sie erscheint bei allen in der Liste „Öffentliche Lobbys“.
 3. Andere treten in der Liste bei oder drücken **Schnell beitreten**. Das nimmt eine offene Lobby, bevorzugt in deiner Sprache, und erstellt sonst eine neue.
 
 **Privat (nur mit Code oder Link):**
-1. **Private Lobby erstellen.** Du siehst einen Raumcode aus 5 Buchstaben.
-2. **Einladen** kopiert einen Link. Freunde öffnen ihn oder geben den Code ein.
+1. **Lobby erstellen → Privat.** Du siehst einen Raumcode aus 5 Buchstaben.
+2. **Einladen** oben in der Lobby kopiert einen Link. Freunde öffnen ihn oder geben den Code ein.
 
 Der Host stellt die Regeln ein und startet, sobald mindestens 4 Plätze belegt sind. Er kann eine Lobby jederzeit zwischen privat und öffentlich umschalten.
 
@@ -250,4 +250,4 @@ tests/     Simulation, Minispiel-, Mehrspieler- und WLAN-Tests
 tools/     Build- und Testskripte
 ```
 
-Tests: `npm run typecheck`, `npm test` (Bot-Partien), `npm run test:minigames`, `npm run test:audio`, `npm run test:multiplayer` (mit laufendem `dev:server`), `npm run test:lan` (braucht ein JDK).
+Tests: `npm run typecheck`, `npm test` (Bot-Partien), `npm run test:minigames`, `npm run test:audio`, `npm run test:multiplayer` (mit laufendem `dev:server`), `npm run test:lan` (braucht ein JDK), `npm run test:ui` (prüft alle Menüs in Handy- und Desktopgröße auf verdeckte oder unsichtbare Knöpfe).

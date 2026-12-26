@@ -31,9 +31,10 @@ const canvas = h('canvas', { id: 'world' });
 const joy = h('div', { class: 'joy', 'aria-hidden': 'true' }, h('i'));
 const screen = h('div', { id: 'screen' });
 const playRoot = h('div', { id: 'play' });
+const modal = h('div', { id: 'modal' });
 const doors = h('div', { class: 'airlock-doors', 'aria-hidden': 'true' }, h('i'), h('i'));
 const rotate = h('div', { class: 'rotate' });
-app.append(canvas, playRoot, joy, screen, doors, rotate);
+app.append(canvas, playRoot, joy, screen, modal, doors, rotate);
 
 const renderer = new Renderer(canvas);
 const input = new Input();
@@ -43,10 +44,12 @@ let play: Play | null = null;
 let net: NetSession | null = null;
 let attract: LocalSession | null = null;
 let current: () => void = () => {};
+let shown = '';
 
 // Set while this app plays on a WLAN server: its own one or somebody else's.
 let lanServer = '';
 let hosting: LanInfo | null = null;
+let mpTab: 'online' | 'lan' = 'online';
 const LAN_PORT = 8765;
 
 const serverAddress = () => lanServer || prefs.server.trim() || window.AIRLOCK_CONFIG?.server?.trim() || '';
@@ -114,24 +117,52 @@ function transition(fn: () => void) {
   setTimeout(() => { fn(); setTimeout(() => doors.classList.remove('closed'), 90); }, 260);
 }
 
-function show(render: () => void) {
+function show(name: string, render: () => void) {
+  // a sheet belongs to the screen it was opened on; redraws of that screen keep it
+  if (name !== shown) closeSheet();
+  shown = name;
   current = render;
   screen.hidden = false;
   render();
 }
 
-function panel(title: string, back: (() => void) | null, ...children: (Node | null)[]) {
+interface Parts {
+  /** shown at the right end of the header */
+  tools?: (Node | null)[];
+  body: (Node | null)[];
+  /** always visible below the scrolling body */
+  foot?: (Node | null)[];
+}
+
+/** A menu: header and footer stay put, only the middle scrolls. */
+function panel(title: string, back: (() => void) | null, { tools, body, foot }: Parts) {
   screen.className = 'menu-screen';
   const el = h('div', { class: 'panel' },
-    h('header', {}, back ? button('←', back, 'key small', { 'aria-label': t('back') }) : null, h('h2', {}, title)),
-    ...children);
+    h('header', {}, back ? button('←', back, 'key small', { 'aria-label': t('back') }) : null, h('h2', {}, title),
+      tools ? h('div', { class: 'head-tools' }, ...tools) : null),
+    h('div', { class: 'panel-body' }, ...body),
+    foot ? h('footer', {}, ...foot) : null);
   screen.replaceChildren(el);
   return el;
 }
 
+function closeSheet() {
+  // leaving a text field this way still reports what was typed
+  if (modal.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+  modal.replaceChildren();
+}
+
+/** A window on top of a menu, for everything that would only clutter it. */
+function sheet(title: string, ...children: (Node | null)[]) {
+  modal.replaceChildren(h('div', { class: 'overlay sheet', onclick: (e: Event) => { if (e.target === e.currentTarget) closeSheet(); } },
+    h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      h('header', {}, h('h2', {}, title), h('div', { class: 'head-tools' }, button(t('done'), closeSheet, 'key small primary'))),
+      h('div', { class: 'panel-body' }, ...children))));
+}
+
 function title() {
   endLan();
-  show(() => {
+  show('title', () => {
     audio.setRoom(null);
     audio.setTrack('menu');
     screen.className = 'title-screen';
@@ -166,7 +197,7 @@ function title() {
 }
 
 function info(titleKey: Key, bodyKey: 'howtoBody' | 'creditsBody') {
-  show(() => { panel(t(titleKey), () => title(), h('div', { class: 'prose', html: t(bodyKey) })); });
+  show(titleKey, () => { panel(t(titleKey), () => title(), { body: [h('div', { class: 'prose', html: t(bodyKey) })] }); });
 }
 
 /** Every piece of music and every room sound, to listen to outside a match. */
@@ -176,7 +207,7 @@ function jukebox() {
     audio.setTrack(room ? 'none' : (id as TrackId));
     audio.setRoom(room ? id : null);
   };
-  show(() => {
+  show('jukebox', () => {
     const lang = prefs.lang === 'de' ? 1 : 0;
     const buttons: HTMLButtonElement[] = [];
     const entry = (id: string, room: boolean, name: string, note: string) => {
@@ -192,11 +223,12 @@ function jukebox() {
       buttons.push(b);
       return b;
     };
-    const el = panel(t('jukebox'), () => title(),
+    const el = panel(t('jukebox'), () => title(), { body: [
       h('h3', {}, t('music')),
       h('div', { class: 'tunes' }, ...Object.entries(PIECES).map(([id, p]) => entry(id, false, p.title[lang], p.where[lang]))),
       h('h3', {}, t('ambience')),
-      h('div', { class: 'tunes' }, ...Object.entries(PLACES).map(([id, p]) => entry(id, true, p.title[lang], ''))));
+      h('div', { class: 'tunes' }, ...Object.entries(PLACES).map(([id, p]) => entry(id, true, p.title[lang], ''))),
+    ] });
     el.classList.add('wide');
   });
 }
@@ -216,10 +248,10 @@ function stepper(label: string, value: number, min: number, max: number, step: n
     h('div', { class: 'stepper' }, button('−', () => change(-step), 'key small', { 'aria-label': `${label} −` }), out, button('+', () => change(step), 'key small', { 'aria-label': `${label} +` })));
 }
 
-function identity(onChange: () => void = () => {}) {
+function identity(onChange: () => void) {
   const preview = portrait(prefs.color, 78);
   const name = h('input', { type: 'text', maxLength: 12, value: prefs.name, placeholder: t('name'), 'aria-label': t('name'), autocomplete: 'nickname',
-    onchange: () => { prefs.name = cleanName(name.value); savePrefs(); onChange(); } });
+    oninput: () => { prefs.name = cleanName(name.value); savePrefs(); }, onchange: onChange });
   const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': t('color') });
   const paint = () => swatches.replaceChildren(...COLORS.map((c, i) => {
     const b = button('', () => { prefs.color = i; savePrefs(); paint(); paintPortrait(preview, i, 'happy'); onChange(); }, `swatch${i === prefs.color ? ' on' : ''}`, { role: 'radio', 'aria-checked': String(i === prefs.color), 'aria-label': c[prefs.lang] });
@@ -228,6 +260,14 @@ function identity(onChange: () => void = () => {}) {
   }));
   paint();
   return h('div', { class: 'identity' }, preview, h('div', {}, name, swatches));
+}
+
+/** Your name and suit, small in the header; tapping it opens the editor. */
+function characterChip(changed: () => void = () => {}) {
+  const chip = button('', () => sheet(t('character'), identity(() => { paint(); changed(); })), 'key small who', { 'aria-label': t('character') });
+  const paint = () => chip.replaceChildren(portrait(prefs.color, 22), h('span', {}, myName()));
+  paint();
+  return chip;
 }
 
 /** Rule controls shared between singleplayer setup and the lobby. */
@@ -258,7 +298,7 @@ const singleSettings = () => sanitizeSettings(prefs.setup, DEFAULT_SETTINGS);
 let rolePref: RolePref = 'random';
 
 function setup() {
-  show(() => {
+  show('setup', () => {
     const s = singleSettings();
     const set = (p: Partial<Settings>) => { prefs.setup = { ...prefs.setup, ...p }; savePrefs(); };
     const impOptions = () => {
@@ -268,18 +308,21 @@ function setup() {
     };
     const hide = s.mode === 'hide';
     let imps = hide ? null : impOptions();
-    const el = panel(t('single'), () => transition(title),
-      segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode, (v) => { set({ mode: v }); setup(); }),
-      h('div', { class: 'columns' },
-        h('div', {}, identity(),
+    const el = panel(t('single'), () => transition(title), {
+      tools: [characterChip()],
+      body: [h('div', { class: 'columns' },
+        h('div', {},
+          segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode, (v) => { set({ mode: v }); setup(); }),
           stepper(t('bots'), s.botCount, 3, 11, 1, (v) => { set({ botCount: v }); if (imps) { const next = impOptions(); imps.replaceWith(next); imps = next; } }),
           imps),
         h('div', {},
           segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
-          segmented<RolePref>(t('role'), [['random', t('random')], ['crew', hide ? t('roleHider') : t('crew')], ['imp', hide ? t('roleSeeker') : t('imp')]], rolePref, (v) => (rolePref = v)),
-          segmented(t('map'), [['meridian', 'Meridian']], 'meridian', () => {}),
-          h('details', {}, h('summary', {}, t('more')), ...ruleFields(s, set)))),
-      h('div', { class: 'row end' }, button(t('start'), () => startLocal(singleSettings(), rolePref), 'key primary big')));
+          segmented<RolePref>(t('role'), [['random', t('random')], ['crew', hide ? t('roleHider') : t('crew')], ['imp', hide ? t('roleSeeker') : t('imp')]], rolePref, (v) => (rolePref = v))))],
+      foot: [
+        button(t('allRules'), () => sheet(t('allRules'), ...ruleFields(singleSettings(), set)), 'key'),
+        button(t('start'), () => startLocal(singleSettings(), rolePref), 'key primary big'),
+      ],
+    });
     el.classList.add('wide');
   });
 }
@@ -293,6 +336,8 @@ function quickPlay() {
 function enterMatch(create: () => Play) {
   transition(() => {
     play?.dispose();
+    closeSheet();
+    shown = 'match';
     screen.hidden = true;
     screen.replaceChildren();
     renderer.actors.clear();
@@ -328,17 +373,17 @@ let joinCode = new URLSearchParams(location.search).get('room')?.toUpperCase().r
 
 const forgetRoom = () => history.replaceState(null, '', location.pathname);
 
-/** The live list of public lobbies; refreshes itself while it is on screen. */
-function lobbyBrowser(): HTMLElement {
+/** The live list of open lobbies; refreshes itself while it is on screen. */
+function lobbyBrowser(): { el: HTMLElement; quickJoin: () => Promise<void> } {
   const list = h('ul', { class: 'lobbies', 'aria-live': 'polite' }, h('li', { class: 'empty' }, t('listLoading')));
   const server = serverAddress();
   let rows: LobbyListing[] = [];
-  let shown = '';
+  let painted = '';
   const joinable = (l: LobbyListing) => !l.running && l.humans < l.max;
   const paint = (data: LobbyListing[] | null) => {
     const key = JSON.stringify(data);
-    if (key === shown) return;      // don't pull buttons away from under a finger
-    shown = key;
+    if (key === painted) return;      // don't pull buttons away from under a finger
+    painted = key;
     rows = data ?? [];
     if (!data) { list.replaceChildren(h('li', { class: 'empty' }, t('listError'))); return; }
     if (!data.length) { list.replaceChildren(h('li', { class: 'empty' }, t('noLobbies'))); return; }
@@ -364,7 +409,7 @@ function lobbyBrowser(): HTMLElement {
     window.setTimeout(poll, 6000);
   };
   window.setTimeout(poll, 0);
-  const quick = async () => {
+  const quickJoin = async () => {
     const data = (await fetchLobbies(server)) ?? rows;
     if (!list.isConnected) return;
     // same language first, then the busiest
@@ -372,48 +417,80 @@ function lobbyBrowser(): HTMLElement {
     if (best) connect(best.code, false);
     else connect(makeCode(), true, true);
   };
-  return h('div', { class: 'browser' },
-    h('div', { class: 'browser-head' }, h('h3', {}, t(onLan() ? 'lanLobbies' : 'publicLobbies')), button(t('quickJoin'), () => void quick(), 'key primary small')),
+  const el = h('div', { class: 'browser' },
+    h('div', { class: 'list-head' },
+      h('h3', {}, t(onLan() ? 'lanLobbies' : 'publicLobbies')),
+      nativeApp() && lanServer ? button(t('disconnect'), () => { lanServer = ''; multiplayer(); }, 'key small') : null),
+    nativeApp() && lanServer ? h('p', { class: 'dim' }, t('lanAt', { a: lanServer.replace(/^ws:\/\//, '') })) : null,
     list);
+  return { el, quickJoin };
+}
+
+function serverField(changed: () => void) {
+  const server = h('input', { type: 'text', value: prefs.server, placeholder: window.AIRLOCK_CONFIG?.server || 'airlock-alibi.NAME.workers.dev', 'aria-label': t('serverUrl'), autocomplete: 'off',
+    onchange: () => { prefs.server = server.value.trim(); savePrefs(); changed(); } });
+  return h('div', { class: 'group' }, h('h3', {}, t('serverUrl')), server, h('p', { class: 'dim' }, t('serverHint')));
+}
+
+/** Join or create a lobby on the server in use (online or in the local network). */
+function lobbyHome(): HTMLElement {
+  const code = h('input', { type: 'text', class: 'code', maxLength: 5, value: joinCode, placeholder: 'ABCDE', 'aria-label': t('roomCode'), autocapitalize: 'characters', autocomplete: 'off',
+    oninput: () => { code.value = code.value.toUpperCase().replace(/[^A-Z]/g, ''); joinCode = code.value; } });
+  const needServer = !serverAddress();
+  const browser = needServer ? null : lobbyBrowser();
+  return h('div', { class: needServer ? '' : 'columns mp' },
+    h('div', { class: 'mp-actions' },
+      browser ? button(t('quickJoin'), () => void browser.quickJoin(), 'key primary big') : null,
+      // inside one network there is no difference between public and private
+      onLan()
+        ? button(t('newLobby'), () => connect(makeCode(), true, true), 'key')
+        : h('div', { class: 'group' }, h('h3', {}, t('newLobby')),
+          h('div', { class: 'pair' },
+            button(t('public'), () => connect(makeCode(), true, true), 'key'),
+            button(t('private'), () => connect(makeCode(), true), 'key'))),
+      h('div', { class: 'group' }, h('h3', {}, t('joinByCode')),
+        h('form', { class: 'entry', onsubmit: (e: Event) => { e.preventDefault(); if (joinCode.length === 5) connect(joinCode, false); else code.focus(); } },
+          code, h('button', { class: 'key', type: 'submit' }, t('join')))),
+      needServer ? serverField(() => multiplayer()) : null),
+    browser?.el ?? null);
+}
+
+/** The app's WLAN tab before connecting anywhere: be the host, or join one. */
+function lanStart(): HTMLElement {
+  const address = h('input', { type: 'text', value: prefs.lanAddress, placeholder: '192.168.0.12:8765', 'aria-label': t('lanAddress'), autocomplete: 'off', inputmode: 'url' });
+  return h('div', {},
+    h('div', { class: 'columns' },
+      h('section', { class: 'box' },
+        h('h3', {}, t('hostTitle')), h('p', { class: 'dim' }, t('hostText')),
+        button(t('lanHost'), () => void hostLan(), 'key primary')),
+      h('section', { class: 'box' },
+        h('h3', {}, t('joinTitle')), h('p', { class: 'dim' }, t('joinText')),
+        h('form', { class: 'entry', onsubmit: (e: Event) => { e.preventDefault(); joinLan(address.value); } },
+          address, h('button', { class: 'key', type: 'submit' }, t('lanJoin'))))),
+    h('p', { class: 'dim lan-hint' }, t('lanHint')));
 }
 
 function multiplayer(message = '') {
-  show(() => {
+  show('multi', () => {
     audio.setTrack('menu');
-    const code = h('input', { type: 'text', class: 'code', maxLength: 5, value: joinCode, placeholder: 'ABCDE', 'aria-label': t('roomCode'), autocapitalize: 'characters', autocomplete: 'off',
-      oninput: () => { code.value = code.value.toUpperCase().replace(/[^A-Z]/g, ''); joinCode = code.value; } });
-    const server = h('input', { type: 'text', value: prefs.server, placeholder: window.AIRLOCK_CONFIG?.server || 'airlock-alibi.NAME.workers.dev', 'aria-label': t('serverUrl'), autocomplete: 'off',
-      onchange: () => { prefs.server = server.value.trim(); savePrefs(); multiplayer(); } });
-    const needServer = !serverAddress();
-    const guestPage = !!window.AIRLOCK_CONFIG?.lan;
-    let lanSection: HTMLElement | null = guestPage ? h('p', { class: 'public-note' }, t('lanGuest')) : null;
-    if (nativeApp() && lanServer) {
-      lanSection = h('div', { class: 'lan' },
-        h('p', {}, t('lanAt', { a: lanServer.replace(/^ws:\/\//, '') })),
-        button(t('lanBack'), () => { lanServer = ''; multiplayer(); }, 'key small'));
-    } else if (nativeApp()) {
-      const address = h('input', { type: 'text', value: prefs.lanAddress, placeholder: '192.168.0.12:8765', 'aria-label': t('lanAddress'), autocomplete: 'off', inputmode: 'url' });
-      lanSection = h('div', { class: 'lan' },
-        h('h3', {}, t('lanTitle')),
-        button(t('lanHost'), () => void hostLan(), 'key primary'),
-        h('form', { class: 'row join', onsubmit: (e: Event) => { e.preventDefault(); joinLan(address.value); } },
-          address, h('button', { class: 'key', type: 'submit' }, t('lanJoin'))),
-        h('p', { class: 'dim' }, t('lanHint')));
-    }
-    const el = panel(t('multi'), () => transition(title),
-      message ? h('p', { class: 'error', role: 'alert' }, message) : null,
-      h('div', { class: needServer ? '' : 'columns' },
-        h('div', {},
-          identity(),
-          lanSection,
-          h('div', { class: 'row join' },
-            button(t('createPublic'), () => connect(makeCode(), true, true), 'key primary'),
-            button(t('createLobby'), () => connect(makeCode(), true), 'key')),
-          h('form', { class: 'row join', onsubmit: (e: Event) => { e.preventDefault(); if (joinCode.length === 5) connect(joinCode, false); else code.focus(); } },
-            code, h('button', { class: 'key', type: 'submit' }, t('join'))),
-          onLan() ? null : h('details', needServer ? { open: true } : {}, h('summary', {}, t('serverUrl')), server, h('p', { class: 'dim' }, t('serverHint')))),
-        needServer ? null : lobbyBrowser()));
-    if (!needServer) el.classList.add('wide');
+    if (lanServer) mpTab = 'lan';
+    const tab = (id: 'online' | 'lan', label: string) => button(label, () => {
+      mpTab = id;
+      if (id === 'online') lanServer = '';
+      multiplayer();
+    }, `chip${mpTab === id ? ' on' : ''}`, { role: 'tab', 'aria-selected': String(mpTab === id) });
+    const el = panel(t('multi'), () => transition(title), {
+      tools: [
+        nativeApp() ? h('div', { class: 'seg', role: 'tablist' }, tab('online', t('tabOnline')), tab('lan', t('tabLan'))) : null,
+        characterChip(),
+      ],
+      body: [
+        message ? h('p', { class: 'error', role: 'alert' }, message) : null,
+        window.AIRLOCK_CONFIG?.lan ? h('p', { class: 'public-note' }, t('lanGuest')) : null,
+        nativeApp() && mpTab === 'lan' && !lanServer ? lanStart() : lobbyHome(),
+      ],
+    });
+    el.classList.add('wide');
   });
 }
 
@@ -463,32 +540,35 @@ function invite(code: string) {
   else byHand();
 }
 
-/** Shown to the host of a WLAN lobby: how the others get in. */
-function lanBox(code: string): HTMLElement {
+/** For the host of a WLAN lobby: how the others get in. */
+function showLanInvite(code: string) {
   const { addresses, port } = hosting!;
   if (!addresses.length) {
-    return h('div', { class: 'lanbox' },
-      h('p', {}, t('lanNone')),
-      button(t('lanAgain'), () => void startHosting().then((info) => { if (hosting) { hosting = info; current(); } }), 'key small'));
+    sheet(t('inviteShare'), h('p', {}, t('lanNone')),
+      button(t('lanAgain'), () => void startHosting().then((info) => { if (hosting) { hosting = info; current(); showLanInvite(code); } }), 'key small'));
+    return;
   }
   const qr = qrcode(0, 'M');
   qr.addData(inviteLink(code));
   qr.make();
-  return h('div', { class: 'lanbox' },
+  sheet(t('inviteShare'), h('div', { class: 'lanbox' },
     h('div', { class: 'qr', role: 'img', 'aria-label': inviteLink(code), html: qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true }) }),
     h('div', {},
       h('p', {}, t('lanShare')),
       h('ul', {}, ...addresses.map((a) => h('li', {}, `${a}:${port}`))),
-      h('p', { class: 'dim' }, t('lanStay'))));
+      h('p', { class: 'dim' }, t('lanStay')),
+      button(t('share'), () => invite(code), 'key small'))));
 }
 
 function connect(code: string, create: boolean, open = false) {
+  closeSheet();
   prefs.server = prefs.server.trim();
   if (!serverAddress()) { multiplayer(t('err_noserver')); return; }
   joinCode = code;
   net?.dispose();
   clearMutes();
-  panel(t('connecting'), () => { net?.dispose(); net = null; if (hosting) endLan(); multiplayer(); }, h('div', { class: 'spinner' }));
+  shown = 'connecting';
+  panel(t('connecting'), () => { net?.dispose(); net = null; if (hosting) endLan(); multiplayer(); }, { body: [h('div', { class: 'spinner' })] });
   const banner = h('div', { class: 'reconnect', hidden: true }, t('reconnecting'));
   app.appendChild(banner);
   const fail = (c: ErrorCode | 'server') => {
@@ -526,7 +606,7 @@ function connect(code: string, create: boolean, open = false) {
 }
 
 function lobby(session: NetSession, state: LobbyState) {
-  show(() => {
+  show('lobby', () => {
     audio.setTrack('lobby');
     const me = state.players.find((p) => p.id === session.myId);
     const host = !!me?.host;
@@ -534,64 +614,80 @@ function lobby(session: NetSession, state: LobbyState) {
     const set = (p: Partial<Settings>) => session.send({ t: 'settings', settings: p });
     const full = state.players.length >= s.maxPlayers;
     const roster = h('ul', { class: 'roster' }, ...state.players.map((p) => {
+      const tags = [p.isBot ? `🤖 ${t('bot')}` : `👤 ${p.host ? t('host') : t('human')}`, p.id === session.myId ? t('you') : '', p.connected ? '' : '…'];
       const li = h('li', { class: `${p.isBot ? 'is-bot' : 'is-human'}${p.connected ? '' : ' away'}` },
-        portrait(p.color, 40),
-        h('div', {}, h('b', {}, p.name), h('small', {}, [p.isBot ? `🤖 ${t('bot')}` : `👤 ${t('human')}`, p.host ? t('host') : '', p.id === session.myId ? t('you') : '', p.connected ? '' : '…'].filter(Boolean).join(', '))),
+        portrait(p.color, 28),
+        h('div', {}, h('b', {}, p.name), h('small', {}, tags.filter(Boolean).join(', '))),
         host && p.id !== session.myId ? button('✕', () => session.send({ t: 'remove', id: p.id }), 'key small', { 'aria-label': `${t('remove')} ${p.name}` }) : null);
       li.style.setProperty('--c', COLORS[p.color].hex);
       return li;
     }));
-    const keepOpen = screen.querySelector('details')?.open;
-    const scroll = screen.querySelector('.panel')?.scrollTop ?? 0;
-    const el = panel(t('lobby'), () => { session.leave(); net = null; if (hosting) endLan(); forgetRoom(); transition(() => multiplayer()); },
-      h('div', { class: 'codebar' },
-        h('div', {}, h('span', {}, t('roomCode')), h('strong', {}, state.code)),
-        button(t(nativeApp() ? 'inviteShare' : 'invite'), () => invite(state.code), 'key')),
-      hosting ? lanBox(state.code) : null,
-      s.isPublic && !hosting ? h('p', { class: 'public-note' }, t(onLan() ? 'lanNote' : 'publicNote')) : null,
-      h('div', { class: 'columns' },
-        h('div', {}, h('p', { class: 'dim' }, `${state.players.length} / ${s.maxPlayers}`), roster,
-          host ? h('div', { class: 'row' },
-            button(`+ ${t('addBot')}`, () => session.send({ t: 'addBot' }), 'key', { disabled: full }),
-            button(t('fillBots'), () => session.send({ t: 'addBot', fill: true }), 'key', { disabled: full })) : null,
-          identity(() => session.send({ t: 'profile', name: myName(), color: prefs.color }))),
+    const allRules = () => sheet(t('allRules'),
+      stepper(t('maxPlayers'), s.maxPlayers, 4, 12, 1, (v) => set({ maxPlayers: v })),
+      segmented(t('replaceLeavers'), [[true, t('on')], [false, t('off')]], s.botsReplaceLeavers, (v) => set({ botsReplaceLeavers: v })),
+      ...ruleFields(s, set));
+    const rules = host
+      ? [
+        segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode ?? 'classic', (v) => set({ mode: v })),
+        hosting || onLan() ? null : segmented(t('visibility'), [[false, t('private')], [true, t('public')]], s.isPublic, (v) => set({ isPublic: v })),
+        s.mode === 'hide' ? null : segmented(t('impostors'), [[1, '1'], [2, '2'], [3, '3']], s.impostors, (v) => set({ impostors: v })),
+        segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
+        button(t('allRules'), allRules, 'key small wide-key'),
+      ]
+      : [h('ul', { class: 'summary' },
+        ...((s.mode === 'hide'
+          ? [[t('gameMode'), t('modeHide')], [t('difficulty'), t(s.difficulty)], [t('hideTime'), `${s.hideTime}s`], [t('hideVents'), s.hideVents], [t('tasks'), s.taskCount]]
+          : [[t('gameMode'), t('modeClassic')], [t('impostors'), s.impostors], [t('difficulty'), t(s.difficulty)], [t('killcd'), `${s.killCooldown}s`], [t('tasks'), s.taskCount], [t('discuss'), `${s.discussionTime}s`], [t('votetime'), `${s.votingTime}s`]]) as [string, string | number][])
+          .map(([k, v]) => h('li', {}, h('span', {}, k), h('b', {}, String(v)))))];
+    const scroll = screen.querySelector('.panel-body')?.scrollTop ?? 0;
+    const el = panel(t('lobby'), () => { session.leave(); net = null; if (hosting) endLan(); forgetRoom(); transition(() => multiplayer()); }, {
+      tools: [
+        h('div', { class: 'codebar' },
+          // the host of a WLAN lobby needs the address more than the label
+          h('div', {}, h('span', {}, hosting?.addresses.length ? `${hosting.addresses[0]}:${hosting.port}` : t('roomCode')), h('strong', {}, state.code)),
+          button(t('inviteShare'), () => (hosting ? showLanInvite(state.code) : invite(state.code)), 'key small primary')),
+        characterChip(() => session.send({ t: 'profile', name: myName(), color: prefs.color })),
+      ],
+      body: [h('div', { class: 'columns' },
         h('div', {},
-          h('h3', {}, t('rules')),
-          host ? h('div', {},
-            hosting ? null : segmented(t('visibility'), [[false, t('private')], [true, t('public')]], s.isPublic, (v) => set({ isPublic: v })),
-            segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode ?? 'classic', (v) => set({ mode: v })),
-            stepper(t('maxPlayers'), s.maxPlayers, 4, 12, 1, (v) => set({ maxPlayers: v })),
-            s.mode === 'hide' ? null : segmented(t('impostors'), [[1, '1'], [2, '2'], [3, '3']], s.impostors, (v) => set({ impostors: v })),
-            segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
-            segmented(t('replaceLeavers'), [[true, t('on')], [false, t('off')]], s.botsReplaceLeavers, (v) => set({ botsReplaceLeavers: v })),
-            h('details', keepOpen ? { open: true } : {}, h('summary', {}, t('more')), ...ruleFields(s, set)))
-            : h('ul', { class: 'summary' },
-              ...((s.mode === 'hide'
-                ? [[t('gameMode'), t('modeHide')], [t('difficulty'), t(s.difficulty)], [t('hideTime'), `${s.hideTime}s`], [t('hideVents'), s.hideVents], [t('tasks'), s.taskCount]]
-                : [[t('gameMode'), t('modeClassic')], [t('impostors'), s.impostors], [t('difficulty'), t(s.difficulty)], [t('killcd'), `${s.killCooldown}s`], [t('tasks'), s.taskCount], [t('discuss'), `${s.discussionTime}s`], [t('votetime'), `${s.votingTime}s`]]) as [string, string | number][])
-                .map(([k, v]) => h('li', {}, h('span', {}, k), h('b', {}, String(v))))))),
-      h('div', { class: 'row end' },
-        host ? button(t('start'), () => session.send({ t: 'start' }), 'key primary big', { disabled: state.players.length < 4 }) : h('p', {}, t('waitHost')),
-        host && state.players.length < 4 ? h('p', { class: 'dim' }, t('needPlayers')) : null));
+          h('div', { class: 'list-head' },
+            h('h3', {}, t('seats', { n: state.players.length, max: s.maxPlayers })),
+            host ? h('div', { class: 'row' },
+              button(`+ ${t('bot')}`, () => session.send({ t: 'addBot' }), 'key small', { disabled: full, 'aria-label': t('addBot') }),
+              button(t('fillBots'), () => session.send({ t: 'addBot', fill: true }), 'key small', { disabled: full })) : null),
+          roster),
+        h('div', {},
+          ...rules,
+          s.isPublic && !hosting ? h('p', { class: 'public-note' }, t(onLan() ? 'lanNote' : 'publicNote')) : null))],
+      foot: host
+        ? [state.players.length < 4 ? h('p', { class: 'dim' }, t('needPlayers')) : null,
+          button(t('start'), () => session.send({ t: 'start' }), 'key primary big', { disabled: state.players.length < 4 })]
+        : [h('p', {}, t('waitHost'))],
+    });
     el.classList.add('wide');
-    el.scrollTop = scroll;
+    el.querySelector('.panel-body')!.scrollTop = scroll;
   });
 }
 
 // ------------------------------------------------------------ settings
 
 function settings() {
-  show(() => {
-    const slider = (label: string, key: 'music' | 'sfx' | 'ambience') => h('label', { class: 'field' }, h('span', {}, label),
+  show('settings', () => {
+    const slider = (label: string, key: 'music' | 'sfx' | 'ambience') => h('label', { class: 'field slider' }, h('span', {}, label),
       h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(prefs[key]),
         oninput: (e: Event) => { prefs[key] = Number((e.target as HTMLInputElement).value); audio.applyVolume(); savePrefs(); }, onchange: () => audio.good() }));
-    panel(t('settings'), () => title(),
-      slider(t('music'), 'music'), slider(t('sfx'), 'sfx'), slider(t('ambience'), 'ambience'),
-      segmented(t('voices'), [[true, t('on')], [false, t('off')]], prefs.voices, (v) => { prefs.voices = v; savePrefs(); }),
-      segmented<'low' | 'medium' | 'high'>(t('quality'), [['low', t('low')], ['medium', t('medium')], ['high', t('high')]], prefs.quality, (v) => { prefs.quality = v; savePrefs(); renderer.resize(); renderer.invalidate(); }),
-      segmented(t('shake'), [[true, t('on')], [false, t('off')]], prefs.shake, (v) => { prefs.shake = v; savePrefs(); }),
-      segmented<'de' | 'en'>(t('language'), [['de', 'Deutsch'], ['en', 'English']], prefs.lang, (v) => { prefs.lang = v; savePrefs(); document.documentElement.lang = v; renderer.invalidate(); paintRotate(); settings(); }),
-      document.fullscreenEnabled ? button(t('fullscreen'), () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }, 'key') : null);
+    const el = panel(t('settings'), () => title(), { body: [h('div', { class: 'columns' },
+      h('div', {},
+        slider(t('music'), 'music'), slider(t('sfx'), 'sfx'), slider(t('ambience'), 'ambience'),
+        segmented(t('voices'), [[true, t('on')], [false, t('off')]], prefs.voices, (v) => { prefs.voices = v; savePrefs(); }),
+        window.AIRLOCK_CONFIG?.lan ? null : h('details', {}, h('summary', {}, t('advanced')), serverField(() => {}))),
+      h('div', {},
+        segmented<'de' | 'en'>(t('language'), [['de', 'Deutsch'], ['en', 'English']], prefs.lang, (v) => { prefs.lang = v; savePrefs(); document.documentElement.lang = v; renderer.invalidate(); paintRotate(); settings(); }),
+        segmented<'low' | 'medium' | 'high'>(t('quality'), [['low', t('low')], ['medium', t('medium')], ['high', t('high')]], prefs.quality, (v) => { prefs.quality = v; savePrefs(); renderer.resize(); renderer.invalidate(); }),
+        segmented(t('shake'), [[true, t('on')], [false, t('off')]], prefs.shake, (v) => { prefs.shake = v; savePrefs(); }),
+        // the app already fills the screen
+        document.fullscreenEnabled && !nativeApp() ? button(t('fullscreen'), () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }, 'key small') : null))] });
+    el.classList.add('wide');
   });
 }
 
@@ -606,6 +702,7 @@ paintRotate();
 const unlock = () => { audio.unlock(); };
 window.addEventListener('pointerdown', unlock);
 window.addEventListener('keydown', unlock);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal.firstChild) closeSheet(); });
 audio.setTrack('menu');
 input.onTouchMode = (touch) => app.classList.toggle('touch', touch);
 app.classList.toggle('touch', input.touch);
@@ -616,7 +713,8 @@ void document.fonts?.load('800 30px Oxanium').then(() => renderer.invalidate());
 
 window.__back = () => {
   if (play) { play.back(); return true; }
-  const back = screen.hidden ? null : screen.querySelector<HTMLButtonElement>('.panel > header button');
+  if (modal.firstChild) { closeSheet(); return true; }
+  const back = screen.hidden ? null : screen.querySelector<HTMLButtonElement>('.panel > header > button');
   back?.click();
   return !!back;
 };
@@ -626,7 +724,7 @@ if (joinCode.length === 5) {
   let seated = false;
   try { seated = !!sessionStorage.getItem(`airlock-alibi:token:${joinCode}`); } catch { /* private mode */ }
   // a reload during a lobby or match goes straight back in
-  if (seated && serverAddress()) show(() => connect(joinCode, false));
+  if (seated && serverAddress()) connect(joinCode, false);
   else multiplayer();
 }
 requestAnimationFrame(frame);

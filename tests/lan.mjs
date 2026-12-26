@@ -8,6 +8,8 @@ import { mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { createInterface } from 'node:readline';
 
+import { audit } from './audit.mjs';
+
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
@@ -87,7 +89,12 @@ async function open(name, url, viewport, app) {
   return page;
 }
 
-const button = (page, name) => page.getByRole('button', { name, exact: true });
+const button = (page, name) => page.getByRole('button', { name, exact: true }).or(page.getByRole('tab', { name, exact: true }));
+const look = async (page, label, scope) => {
+  const problems = await audit(page, scope);
+  check(!problems.length, `${label}: ${problems.join(', ')}`);
+  await page.screenshot({ path: `.tmp/lan-${label}.png` });
+};
 const seats = (page) => page.locator('.roster li.is-human').count();
 const until = async (fn, ms = 10000) => {
   const end = Date.now() + ms;
@@ -96,7 +103,7 @@ const until = async (fn, ms = 10000) => {
 };
 
 console.log('hosting');
-host = await open('Gastgeber', `http://127.0.0.1:${port}/index.html`, { width: 900, height: 420 }, true);
+host = await open('Gastgeber', `http://127.0.0.1:${port}/index.html`, { width: 866, height: 411 }, true);
 let ticking = false;
 const clock = setInterval(() => {
   if (ticking) return;
@@ -105,18 +112,28 @@ const clock = setInterval(() => {
 }, 50);
 
 await button(host, 'Mehrspieler').click();
-await host.screenshot({ path: '.tmp/lan-menu.png' });
-await button(host, 'Lobby auf diesem Gerät hosten').click();
-check(await until(async () => (await host.locator('.lanbox .qr svg').count()) === 1), 'the host sees a QR code');
+await button(host, 'WLAN').click();
+await button(host, 'Lobby starten').click();
+check(await until(async () => (await host.locator('.codebar strong').count()) === 1), 'the host is in a lobby');
 const code = (await host.locator('.codebar strong').textContent()) ?? '';
-check(/^[A-Z]{5}$/.test(code), 'and a room code');
-check((await host.locator('.lanbox li').first().textContent()) === `${IP}:${port}`, 'and the address');
-await host.screenshot({ path: '.tmp/lan-host.png' });
+check(/^[A-Z]{5}$/.test(code), 'and has a room code');
+check((await host.locator('.codebar span').textContent()) === `${IP}:${port}`, 'and sees the address');
+await look(host, 'host');
 await button(host, 'Einladen').click();
-check(await until(() => invites.some((t) => t.includes(`http://${IP}:${port}/?room=${code}`))), 'the invitation holds the address');
+check(await until(async () => (await host.locator('.lanbox .qr svg').count()) === 1), 'inviting shows a QR code');
+check((await host.locator('.lanbox li').first().textContent()) === `${IP}:${port}`, 'with the address');
+await look(host, 'invite', '#modal');
+await button(host, 'Teilen').click();
+check(await until(() => invites.some((t) => t.includes(`http://${IP}:${port}/?room=${code}`))), 'sharing sends the address');
+check(await host.evaluate(() => window.__back()), 'back button closes the window');
+check((await host.locator('.lanbox').count()) === 0 && (await host.locator('.codebar').count()) === 1, 'and stays in the lobby');
+await button(host, 'Alle Regeln').click();
+await look(host, 'rules', '#modal');
+await button(host, 'Fertig').click();
 
 console.log('a browser joins');
 const guest = await open('Gast', `http://${IP}:${port}/?room=${code}`, { width: 844, height: 390 }, false);
+await look(guest, 'guest-menu');
 check((await guest.locator('input.code').inputValue()) === code, 'the code is filled in');
 check((await guest.getByText('Adresse des Mehrspieler-Servers').count()) === 0, 'guests are not asked for a server');
 await button(guest, 'Beitreten').first().click();
@@ -124,19 +141,24 @@ check(await until(async () => (await seats(host)) === 2 && (await seats(guest)) 
 await guest.screenshot({ path: '.tmp/lan-guest.png' });
 
 console.log('another app joins by address');
-const app2 = await open('App2', `http://127.0.0.1:${port}/index.html`, { width: 900, height: 420 }, true);
+const app2 = await open('App2', `http://127.0.0.1:${port}/index.html`, { width: 740, height: 360 }, true);
 await button(app2, 'Mehrspieler').click();
-await app2.locator('.lan input').fill(`${IP}:${port}`);
+await button(app2, 'WLAN').click();
+await app2.locator('.box input').fill(`${IP}:${port}`);
 await button(app2, 'Verbinden').click();
 check(await until(async () => (await app2.locator('.lobbies li', { hasText: 'Gastgeber' }).count()) === 1), 'it sees the hosted lobby');
+await look(app2, 'browse');
 await app2.locator('.lobbies li', { hasText: 'Gastgeber' }).getByRole('button').click();
 check(await until(async () => (await seats(host)) === 3), 'and joins it');
 check(await app2.evaluate(() => window.__back()), 'back button leaves the lobby');
 check(await until(async () => (await seats(host)) === 2), 'the seat is free again');
 await app2.context().close();
 
+await look(guest, 'guest-lobby');
+
 console.log('match');
 await button(host, 'Mit Bots füllen').click();
+await look(host, 'host-full');
 await button(host, 'Runde starten').click();
 const phase = (page) => page.evaluate(() => window.__airlock?.session.view?.phase);
 check(await until(async () => (await phase(host)) === 'play' && (await phase(guest)) === 'play', 20000), 'both are in the match');
@@ -156,6 +178,7 @@ check(Math.hypot(after.x - before.x, after.y - before.y) > 20, 'the guest can wa
 await host.screenshot({ path: '.tmp/lan-match.png' });
 check(await host.evaluate(() => window.__back()), 'back button opens the menu');
 check((await button(host, 'Weiterspielen').count()) === 1, 'the menu is open');
+await look(host, 'match-menu', '.game-menu');
 check(await host.evaluate(() => window.__back()), 'and closes it again');
 
 console.log('network tests against the app’s server');

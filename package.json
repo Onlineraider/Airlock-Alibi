@@ -14,7 +14,8 @@
     "test:minigames": "node tools/build.mjs && node tests/minigames.mjs",
     "test:audio": "node tests/audio.mjs",
     "build:apk": "npm run build && gradle -p android :app:assembleRelease",
-    "test:lan": "node tools/build.mjs && node tests/lan.mjs"
+    "test:lan": "node tools/build.mjs && node tests/lan.mjs",
+    "test:ui": "node tools/build.mjs && node tests/ui.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
