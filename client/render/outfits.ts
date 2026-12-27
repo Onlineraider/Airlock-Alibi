@@ -155,9 +155,22 @@ export function wearBehind(c: C, wear: number, facing: 1 | -1, t: number, moving
 }
 
 /** A garment on the torso. The caller has clipped to the suit. */
-export function paintWear(c: C, wear: number, facing: 1 | -1) {
+export function paintWear(c: C, wear: number, facing: 1 | -1, back = false) {
   const f = facing * 2.5;           // the front of the chest
-  switch (itemId('wear', wear)) {
+  const id = itemId('wear', wear);
+  if (back) {
+    // from behind only the cloth itself shows: no buttons, ties or pockets
+    const plain = ({ vest: '#d9f43c', lab: '#f1f4fa', tux: '#1d2234', captain: '#22305c', hawaii: '#0e9c9a' } as Record<string, string>)[id];
+    if (plain) {
+      box(c, -18, -30, 36, 26, plain);
+      if (id === 'vest') box(c, -18, -15, 36, 3.4, '#e9eef6');
+      if (id === 'captain') box(c, -18, -9, 36, 1.8, '#ffd45e');
+      return;
+    }
+    if (id === 'apron') { stroke(c, '#e9eef6', 2.4, [-18, -15, 18, -15]); return; }
+    if (id === 'cape') return;
+  }
+  switch (id) {
     case 'vest':
       for (const s of [-1, 1]) {
         poly(c, '#d9f43c', [f + s * 2.5, -29, f + s * 18, -29, f + s * 18, -5, f + s * 2.5, -5], 1.4);

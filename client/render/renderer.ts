@@ -14,7 +14,7 @@ import { drawAmbient, drawRunway, paintSpace } from './ambient';
 
 const CHUNK = 560;
 
-interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; color: string; kind: 'dot' | 'ring' | 'spark' | 'bubble' | 'arc' | 'mote'; x2?: number; y2?: number; }
+export interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; color: string; kind: 'dot' | 'ring' | 'spark' | 'bubble' | 'arc' | 'mote'; x2?: number; y2?: number; }
 
 export interface Actor { x: number; y: number; walk: number; step: number; facing: 1 | -1; seen: number; vis: number; }
 
@@ -47,15 +47,15 @@ export class Renderer {
   private dark = document.createElement('canvas');
   private space: HTMLCanvasElement | null = null;
   private stars: { x: number; y: number; z: number; s: number; tw: number }[] = [];
-  private particles: Particle[] = [];
-  private vision = 330;
-  private shakeAmp = 0;
-  private flashA = 0;
-  private flashColor = '#fff';
+  particles: Particle[] = [];
+  vision = 330;
+  shakeAmp = 0;
+  flashA = 0;
+  flashColor = '#fff';
   private doorAnim = new Map<string, number>();
-  private ventPop = new Map<string, number>();
+  ventPop = new Map<string, number>();
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
     for (let i = 0; i < 260; i++) this.stars.push({ x: Math.random(), y: Math.random(), z: 0.1 + Math.random() * 0.5, s: Math.random() < 0.92 ? 1 + Math.random() : 2.4, tw: Math.random() * 7 });
     this.resize();
@@ -126,10 +126,57 @@ export class Renderer {
 
   // ------------------------------------------------------------ frame
 
+  /** How far a door has slid shut, 0 to 1. */
+  doorProgress(id: string, closed: boolean, dt: number) {
+    let a = this.doorAnim.get(id) ?? 0;
+    a += ((closed ? 1 : 0) - a) * (1 - Math.pow(0.00005, dt));
+    this.doorAnim.set(id, a);
+    return a;
+  }
+
   private actor(id: number, x: number, y: number): Actor {
     let a = this.actors.get(id);
     if (!a) this.actors.set(id, (a = { x, y, walk: 0, step: 0, facing: 1, seen: 0, vis: 0 }));
     return a;
+  }
+
+  /** Glides everyone towards their latest position, counts steps and returns who is visible. */
+  updateActors(f: Frame, dt: number) {
+    const v = f.view, me = v.you;
+    const out: { p: View['players'][number]; a: Actor; self: boolean; dead: boolean; moving: boolean }[] = [];
+    for (const p of v.players) {
+      const self = p.id === me.id;
+      if (p.left) continue;
+      const a = this.actor(p.id, p.x, p.y);
+      if (!self && !p.visible) { a.vis = 0; continue; }
+      const tx = self ? f.selfX : p.x, ty = self ? f.selfY : p.y;
+      if (a.vis === 0 || Math.hypot(tx - a.x, ty - a.y) > 180) { a.x = tx; a.y = ty; }
+      const lerp = self ? 1 : 1 - Math.pow(0.000002, dt);
+      const ox = a.x;
+      a.x += (tx - a.x) * lerp;
+      a.y += (ty - a.y) * lerp;
+      a.vis = Math.min(1, a.vis + dt * 7);
+      const moving = self ? f.selfMoving : p.moving;
+      a.facing = self ? f.selfFacing : Math.abs(a.x - ox) > 0.4 ? (a.x > ox ? 1 : -1) : p.facing;
+      const dead = self ? !me.alive : !p.alive;
+      if (moving && !dead) {
+        a.walk += dt * 13;
+        const st = Math.floor(a.walk / Math.PI);
+        if (st !== a.step) {
+          a.step = st;
+          f.onStep?.(a.x, a.y, self);
+          if (prefs.quality === 'high') this.add({ x: a.x - a.facing * 8, y: a.y + 15, vx: -a.facing * 14, vy: -8, life: 0.35, size: 3, color: 'rgba(200,210,235,.35)' });
+        }
+      } else a.walk = 0;
+      out.push({ p, a, self, dead, moving });
+    }
+    return out;
+  }
+
+  moodOf(v: View, id: number, x: number, y: number): Mood {
+    if (v.phase === 'over' && v.over) return v.over.roles[id] === v.over.winner ? 'happy' : 'shock';
+    if (v.bodies.some((b) => Math.hypot(b.x - x, b.y - y) < 130)) return 'shock';
+    return v.sabotage?.kind === 'reactor' || v.sabotage?.kind === 'oxygen' ? 'shock' : 'idle';
   }
 
   worldToScreen(x: number, y: number) {
@@ -198,31 +245,7 @@ export class Renderer {
 
     // characters, drawn back to front
     const list: { id: number; y: number; draw: () => void }[] = [];
-    for (const p of v.players) {
-      const self = p.id === me.id;
-      if (p.left) continue;
-      const a = this.actor(p.id, p.x, p.y);
-      const visible = self || p.visible;
-      if (!visible) { a.vis = 0; continue; }
-      const tx2 = self ? f.selfX : p.x, ty2 = self ? f.selfY : p.y;
-      if (a.vis === 0 || Math.hypot(tx2 - a.x, ty2 - a.y) > 180) { a.x = tx2; a.y = ty2; }
-      const lerp = self ? 1 : 1 - Math.pow(0.000002, dt);
-      const ox = a.x;
-      a.x += (tx2 - a.x) * lerp;
-      a.y += (ty2 - a.y) * lerp;
-      a.vis = Math.min(1, a.vis + dt * 7);
-      const moving = self ? f.selfMoving : p.moving;
-      a.facing = self ? f.selfFacing : Math.abs(a.x - ox) > 0.4 ? (a.x > ox ? 1 : -1) : p.facing;
-      const dead = self ? !me.alive : !p.alive;
-      if (moving && !dead) {
-        a.walk += dt * 13;
-        const st = Math.floor(a.walk / Math.PI);
-        if (st !== a.step) {
-          a.step = st;
-          f.onStep?.(a.x, a.y, self);
-          if (prefs.quality === 'high') this.add({ x: a.x - a.facing * 8, y: a.y + 15, vx: -a.facing * 14, vy: -8, life: 0.35, size: 3, color: 'rgba(200,210,235,.35)' });
-        }
-      } else a.walk = 0;
+    for (const { p, a, self, dead, moving } of this.updateActors(f, dt)) {
       if (self && me.vent) continue;
       if (!onScreen(a.x, a.y)) continue;
       list.push({ id: p.id, y: a.y, draw: () => this.drawPlayer(f, p.id, a, dead, moving) });
@@ -269,10 +292,7 @@ export class Renderer {
     c.globalAlpha = a.vis;
     if (dead) drawGhost(c, p.color, f.time, a.facing, p.look);
     else {
-      let mood: Mood = 'idle';
-      if (v.phase === 'over' && v.over) mood = (v.over.roles[id] === v.over.winner) ? 'happy' : 'shock';
-      else if (v.bodies.some((b) => Math.hypot(b.x - a.x, b.y - a.y) < 130)) mood = 'shock';
-      else if (v.sabotage?.kind === 'reactor' || v.sabotage?.kind === 'oxygen') mood = 'shock';
+      const mood = this.moodOf(v, id, a.x, a.y);
       if (f.targetId === id) {
         c.strokeStyle = '#ff4d5e'; c.lineWidth = 3; c.setLineDash([9, 7]); c.lineDashOffset = -f.time * 30;
         c.beginPath(); c.ellipse(0, 0, 26, 11, 0, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
@@ -393,10 +413,7 @@ export class Renderer {
   private drawDoors(f: Frame, dt: number) {
     const c = this.ctx;
     for (const d of DOORS) {
-      const closed = f.view.closedDoors.includes(d.room);
-      let a = this.doorAnim.get(d.id) ?? 0;
-      a += ((closed ? 1 : 0) - a) * (1 - Math.pow(0.00005, dt));
-      this.doorAnim.set(d.id, a);
+      const a = this.doorProgress(d.id, f.view.closedDoors.includes(d.room), dt);
       if (a < 0.02) continue;
       const [tx, ty] = d.tiles[0];
       const x = tx * TILE, y = ty * TILE, len = d.tiles.length * TILE, half = (len / 2) * a;

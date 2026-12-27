@@ -1,8 +1,8 @@
 // Keyboard plus a floating virtual joystick for touch screens.
 
-export type Key = 'use' | 'kill' | 'report' | 'vent' | 'sabotage' | 'map' | 'menu';
+export type Key = 'use' | 'kill' | 'report' | 'vent' | 'sabotage' | 'map' | 'menu' | 'view';
 
-const KEYS: Record<string, Key> = { KeyE: 'use', Space: 'use', KeyQ: 'kill', KeyR: 'report', KeyV: 'vent', KeyF: 'sabotage', Tab: 'map', KeyM: 'map', Escape: 'menu' };
+const KEYS: Record<string, Key> = { KeyE: 'use', Space: 'use', KeyQ: 'kill', KeyR: 'report', KeyV: 'vent', KeyF: 'sabotage', Tab: 'map', KeyM: 'map', Escape: 'menu', KeyC: 'view' };
 
 export class Input {
   private held = new Set<string>();
@@ -13,6 +13,13 @@ export class Input {
   onKey: (k: Key) => void = () => {};
   onTouchMode: (touch: boolean) => void = () => {};
   enabled = false;
+  /** First person: dragging looks around, and the left and right arrows turn. */
+  firstPerson = false;
+  /** False while a panel is open over the station. */
+  lookable = true;
+  private looks = new Map<number, { x: number; y: number }>();
+  private lookX = 0;
+  private lookY = 0;
 
   constructor() {
     window.addEventListener('keydown', (e) => {
@@ -25,7 +32,11 @@ export class Input {
       else if (/^(Key[WASD]|Arrow)/.test(e.code)) { e.preventDefault(); this.held.add(e.code); }
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
-    window.addEventListener('blur', () => { this.held.clear(); this.release(); });
+    window.addEventListener('blur', () => { this.held.clear(); this.looks.clear(); this.release(); });
+    // with the pointer locked the mouse looks around without a button held
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement && this.firstPerson && this.enabled && this.lookable) { this.lookX += e.movementX * 0.6; this.lookY += e.movementY * 0.6; }
+    });
     window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.setTouch(true); }, true);
   }
 
@@ -40,8 +51,12 @@ export class Input {
     this.joy = joy;
     this.knob = joy.firstElementChild as HTMLElement;
     area.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' || this.stick || !this.enabled) return;
-      if (e.clientX > window.innerWidth * 0.55) return;
+      if (!this.enabled) return;
+      const walks = e.pointerType !== 'mouse' && !this.stick && e.clientX <= window.innerWidth * (this.firstPerson ? 0.45 : 0.55);
+      if (!walks) {
+        if (this.firstPerson && this.lookable) this.startLook(area, e);
+        return;
+      }
       e.preventDefault();
       this.stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, dx: 0, dy: 0 };
       try { area.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -50,6 +65,12 @@ export class Input {
       joy.classList.add('live');
     });
     area.addEventListener('pointermove', (e) => {
+      const look = this.looks.get(e.pointerId);
+      if (look) {
+        if (this.lookable) { this.lookX += e.clientX - look.x; this.lookY += e.clientY - look.y; }
+        look.x = e.clientX; look.y = e.clientY;
+        return;
+      }
       const s = this.stick;
       if (!s || e.pointerId !== s.id) return;
       const dx = e.clientX - s.ox, dy = e.clientY - s.oy;
@@ -60,9 +81,33 @@ export class Input {
       s.dx = len ? (dx / len) * mag : 0;
       s.dy = len ? (dy / len) * mag : 0;
     });
-    const end = (e: PointerEvent) => { if (this.stick?.id === e.pointerId) this.release(); };
+    const end = (e: PointerEvent) => { this.looks.delete(e.pointerId); if (this.stick?.id === e.pointerId) this.release(); };
     area.addEventListener('pointerup', end);
     area.addEventListener('pointercancel', end);
+  }
+
+  private startLook(area: HTMLElement, e: PointerEvent) {
+    e.preventDefault();
+    if (e.pointerType === 'mouse') {
+      // capture the mouse if the browser lets us; dragging works either way
+      if (document.pointerLockElement) return;
+      try { void Promise.resolve(area.requestPointerLock()).catch(() => {}); } catch { /* not available */ }
+    }
+    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { area.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  }
+
+  /** How far the view was dragged since the last call, in pixels. */
+  takeLook() {
+    const out = { x: this.lookX, y: this.lookY };
+    this.lookX = this.lookY = 0;
+    return out;
+  }
+
+  /** -1..1 from the arrow keys while in first person. */
+  turnKeys() {
+    if (!this.enabled || !this.firstPerson || !this.lookable) return 0;
+    return (this.held.has('ArrowRight') ? 1 : 0) - (this.held.has('ArrowLeft') ? 1 : 0);
   }
 
   release() {
@@ -71,13 +116,14 @@ export class Input {
     if (this.knob) this.knob.style.transform = '';
   }
 
-  clear() { this.held.clear(); this.release(); }
+  clear() { this.held.clear(); this.looks.clear(); this.lookX = this.lookY = 0; this.release(); }
 
   /** Movement vector with length 0..1. */
   axis(): { x: number; y: number } {
     if (!this.enabled) return { x: 0, y: 0 };
     if (this.stick && (this.stick.dx || this.stick.dy)) return { x: this.stick.dx, y: this.stick.dy };
-    const h = (this.held.has('KeyD') || this.held.has('ArrowRight') ? 1 : 0) - (this.held.has('KeyA') || this.held.has('ArrowLeft') ? 1 : 0);
+    const arrows = this.firstPerson ? 0 : 1;
+    const h = (this.held.has('KeyD') || (arrows && this.held.has('ArrowRight')) ? 1 : 0) - (this.held.has('KeyA') || (arrows && this.held.has('ArrowLeft')) ? 1 : 0);
     const v = (this.held.has('KeyS') || this.held.has('ArrowDown') ? 1 : 0) - (this.held.has('KeyW') || this.held.has('ArrowUp') ? 1 : 0);
     const len = Math.hypot(h, v) || 1;
     return { x: h / len, y: v / len };

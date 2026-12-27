@@ -1,4 +1,5 @@
-// Every menu at the sizes people play on, in the browser and as the app.
+// Every menu at the sizes people play on, in the browser and as the app, and the
+// controls of the first-person view.
 // Run after `npm run build`: node tests/ui.mjs [folder for screenshots]
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -107,6 +108,79 @@ for (const size of SIZES) {
   await click(t.menu);
   await click(t.quit);
   await page.locator('.title-screen').waitFor({ timeout: 5000 });
+  check(errors.length === 0, `${size.name}: no page errors ${errors.join('; ')}`);
+  await context.close();
+}
+
+// ------------------------------------------------------------ first person
+for (const size of [SIZES[0], SIZES[2]]) {
+  console.log(`first person ${size.name}`);
+  const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, hasTouch: size.touch });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('airlock-alibi:prefs')) localStorage.setItem('airlock-alibi:prefs', JSON.stringify({ lang: 'de', name: 'Test', music: 0, sfx: 0, ambience: 0, shake: false, server: '127.0.0.1:9' }));
+  });
+  await page.goto(URL_);
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+  const view = () => page.evaluate(() => JSON.parse(localStorage.getItem('airlock-alibi:prefs')).view);
+  const looking = () => page.evaluate(() => document.querySelector('.view3d.marks').dataset.look.split(' ').map(Number));
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('.view3d')].filter((c) => getComputedStyle(c).display !== 'none').length);
+
+  await click('Einstellungen');
+  await page.getByRole('radio', { name: 'Ich-Perspektive (3D)', exact: true }).click();
+  check((await view()) === 'first', `${size.name}: the setting is saved`);
+  await click('Zurück');
+  await click('Sofort spielen');
+  await page.locator('.hud.playing').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(600);
+  check((await shown()) === 2, `${size.name}: the 3D view is up`);
+  const before = await looking();
+  if (size.touch) {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y, id]) => ({ x, y, id })) });
+    const y = size.height / 2;
+    // one thumb holds the joystick while the other looks around
+    await touch('touchStart', [[100, 300, 1]]);
+    await touch('touchMove', [[100, 260, 1]]);
+    await touch('touchStart', [[100, 260, 1], [500, y, 2]]);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', [[100, 260, 1], [500 + i * 20, y - i * 5, 2]]);
+    check((await page.locator('.joy.live').count()) === 1, `${size.name}: the joystick is held while looking`);
+    await page.waitForTimeout(200);
+    await touch('touchEnd', []);
+  } else {
+    await page.mouse.move(700, 360);
+    await page.mouse.down();
+    await page.mouse.move(860, 320, { steps: 8 });
+    await page.mouse.up();
+  }
+  await page.waitForTimeout(200);
+  const after = await looking();
+  check(after[0] - before[0] > 0.4 && after[1] > before[1], `${size.name}: dragging turns the head (${before} -> ${after})`);
+  await page.evaluate(() => document.exitPointerLock());
+  await page.keyboard.down('ArrowLeft');
+  await page.waitForTimeout(400);
+  await page.keyboard.up('ArrowLeft');
+  await page.waitForTimeout(150);
+  check((await looking())[0] < after[0] - 0.3, `${size.name}: the arrow keys turn`);
+
+  await click('Ansicht wechseln');
+  check((await shown()) === 0 && (await view()) === 'top', `${size.name}: the button switches to the view from above`);
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(200);
+  check((await shown()) === 2 && (await view()) === 'first', `${size.name}: C switches back`);
+  await click('Menü');
+  await click('Von oben');
+  check((await shown()) === 0 && (await page.locator('.game-menu').count()) === 0, `${size.name}: the menu switches the view and closes`);
+  await click('Menü');
+  await click('Ich-Perspektive (3D)');
+  if (shots) await page.screenshot({ path: `${shots}/${size.name}-first-person.png` });
+  await click('Menü');
+  await click('Zum Hauptmenü');
+  await page.locator('.title-screen').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(1200);
+  check((await shown()) === 0, `${size.name}: the menus show the station from above`);
   check(errors.length === 0, `${size.name}: no page errors ${errors.join('; ')}`);
   await context.close();
 }

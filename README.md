@@ -28,6 +28,17 @@ Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingeste
 
 Über „Deine Figur“ (Startbildschirm, Einzelspieler oder Lobby) wählst du Anzugfarbe, Muster, Kleidung, Kopfbedeckung und Extras; „Zufall“ würfelt ein Outfit. Andere Mitspieler sehen es, Bots tragen zufällige Sachen. Alle Teile sind selbst gezeichnet (`client/render/outfits.ts`). Neue Teile gehören ans Ende der Listen in `shared/looks.ts`, sonst verschieben sich gespeicherte Outfits.
 
+## Ich-Perspektive (3D)
+
+Du kannst die Station auch aus den Augen deiner Figur sehen. Umschalten mit dem **Augen-Knopf** oben rechts, der Taste **C**, im Spielmenü oder unter **Einstellungen → Ansicht**. Die Wahl bleibt gespeichert.
+
+| | Umsehen | Laufen |
+|---|---|---|
+| Handy/Tablet | rechts wischen | links Joystick |
+| PC | Maus (ins Bild klicken, **Esc** gibt den Zeiger frei), Pfeil links/rechts | W A S D, Pfeil hoch/runter |
+
+Die Regeln sind in beiden Ansichten gleich: Figuren siehst du nur in deiner Sichtweite, bei Lichtausfall wird es dunkel. Oben rechts liegt eine kleine Karte, Pfeile zeigen zum nächsten Auftrag. Nach vorn siehst du aber nur, wohin du schaust, hinter dir kann also jemand stehen. Die 3D-Ansicht braucht WebGL; ohne bleibt es bei der Ansicht von oben. Sie ist ohne Zusatzbibliothek gebaut (`client/render/fps.ts`), Figuren sind flach gezeichnet und drehen sich zu dir.
+
 ## Android-App
 
 Die App enthält das komplette Spiel. Einzelspieler und WLAN-Spiel gehen ohne Internet, online spielt sie auf demselben Server wie die Website. Ab Android 7.
@@ -70,7 +81,7 @@ Der Schlüssel gehört **nicht** ins Repository. Bewahre Datei und Passwort gut 
 
 | Teil | Technik |
 |---|---|
-| Spiel | TypeScript, HTML5 Canvas 2D, DOM für die Menüs |
+| Spiel | TypeScript, HTML5 Canvas 2D, WebGL für die Ich-Perspektive, DOM für die Menüs |
 | Ton | WebAudio; alles wird live erzeugt: 17 Musikstücke, eine Klangkulisse je Raum und für die Flure, Effekte |
 | Bauen | esbuild |
 | Mehrspieler | Cloudflare Worker mit einem Durable Object pro Lobby, WebSockets |
@@ -79,7 +90,7 @@ Der Schlüssel gehört **nicht** ins Repository. Bewahre Datei und Passwort gut 
 
 ## 2. Warum diese Wahl
 
-- **Kein Spiel-Framework:** Das Spiel braucht 2D-Grafik, Sichtfeld-Schatten und Berührungssteuerung. Das geht direkt mit Canvas, lädt schnell (wenige hundert KB) und hat keine Laufzeit-Abhängigkeiten.
+- **Kein Spiel-Framework:** Das Spiel braucht 2D-Grafik, Sichtfeld-Schatten und Berührungssteuerung. Das geht direkt mit Canvas und etwas eigenem WebGL, lädt schnell (wenige hundert KB) und hat keine Laufzeit-Abhängigkeiten.
 - **Ein gemeinsamer Spielkern:** `shared/` enthält Regeln und Bot-KI. Im Einzelspieler läuft er im Browser, im Mehrspieler unverändert auf dem Server. Bots verhalten sich deshalb in beiden Modi gleich.
 - **Durable Objects:** Sie brauchen keinen eigenen Server, halten den Spielstand im Arbeitsspeicher und sind im Free-Tarif nutzbar.
 - **Statisches Frontend:** `dist/` besteht nur aus Dateien und läuft auf jedem Webspace, auch ohne PHP oder Datenbank.
@@ -199,6 +210,7 @@ Jeder Bot hat eine Persönlichkeit (z. B. ruhig, logisch, nervös, manipulativ),
 | V | Lüftungsschacht (Saboteur) bzw. Verstecken (Versteckspiel) |
 | F | Sabotage (Saboteur) |
 | Tab / M | Karte |
+| C | Ansicht wechseln (von oben / Ich-Perspektive) |
 | Escape | Menü (Lautstärke für Musik, Effekte und Raumklänge, Vollbild) |
 
 Alle Musikstücke und Raumklänge kannst du im Titelbild unter **Jukebox** anhören.
@@ -208,7 +220,7 @@ Im Schacht wählst du das Ziel über die Knöpfe unten. Wer ausgeschaltet wurde,
 ## 11. Steuerung auf Handy und Tablet
 
 - Am besten im **Querformat**. Im Hochformat erscheint ein Hinweis, den man übergehen kann.
-- Auf der linken Hälfte ziehen zum Laufen.
+- Auf der linken Hälfte ziehen zum Laufen. In der Ich-Perspektive rechts wischen zum Umsehen.
 - Rechts die Knöpfe für Benutzen, Melden, Ausschalten, Schacht und Sabotage.
 - Alle Minispiele funktionieren mit dem Finger.
 
@@ -238,6 +250,8 @@ Grob geschätzt (nicht auf Cloudflare gemessen) reicht das bei 9 Menschen, die v
 - Wird der Worker neu veröffentlicht oder von Cloudflare neu gestartet, gehen laufende Partien verloren.
 
 **Was getestet wurde:** automatische Bot-Partien ohne Grafik (beide Modi), alle Minispiele per simulierter Eingabe, öffentliche Lobby-Liste, Pegel aller Musikstücke und Raumklänge (gerechnet, nicht angehört), Chromium in Desktop-, Handy- und Tabletgröße, Mehrspieler mit simulierten Spielern gegen den lokalen Cloudflare-Emulator (`wrangler dev`). Das WLAN-Spiel läuft als Test mit dem Java-Server der App auf einem PC und Chromium an Stelle der App.
+
+Die Ich-Perspektive wurde in Chromium mit Software-Grafik geprüft, also ohne Aussage darüber, wie flüssig sie auf deinem Handy läuft. Ruckelt sie, hilft **Einstellungen → Grafik → Niedrig**.
 
 **Nicht getestet:** die APK auf einem echten Android-Gerät oder Emulator, das Spielen über deinen echten Cloudflare-Server, eine Veröffentlichung auf Lima-City, Firefox, Safari, echte Handys und das Spiel mit echten Menschen. Spielbalance und Klang solltest du selbst beurteilen.
 

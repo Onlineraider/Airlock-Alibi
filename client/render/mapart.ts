@@ -116,7 +116,8 @@ function lettering(c: C, r: Room, name: string) {
   c.restore();
 }
 
-function prop(c: C, p: Prop) {
+/** One piece of furniture, seen from above. */
+export function paintProp(c: C, p: Prop) {
   const x = p.x * TILE, y = p.y * TILE, w = p.w * TILE, h = p.h * TILE;
   const cx = x + w / 2, cy = y + h / 2;
   switch (p.kind) {
@@ -323,7 +324,7 @@ function prop(c: C, p: Prop) {
 }
 
 /** A small terminal whose screen hints at the job it belongs to. */
-function console_(c: C, x: number, y: number, type: string) {
+export function paintConsole(c: C, x: number, y: number, type: string) {
   c.fillStyle = 'rgba(0,0,0,.32)'; c.beginPath(); c.ellipse(x + 3, y + 5, 24, 9, 0, 0, 7); c.fill();
   box(c, x - 8, y - 9, 16, 15, 3, '#39436a');
   box(c, x - 14, y + 2, 28, 6, 3, '#59668f', '#0b1020', 2);
@@ -353,12 +354,22 @@ function console_(c: C, x: number, y: number, type: string) {
   }
 }
 
-/** Paint every static element that intersects the given world rectangle. */
-export function paintStatic(c: C, x0: number, y0: number, w: number, h: number, roomLabel: (r: Room) => string, lang: Lang) {
+/** The red box where a sabotage is repaired. */
+export function paintPanel(c: C, x: number, y: number) {
+  box(c, x - 19, y - 32, 38, 34, 6, '#7a3344');
+  box(c, x - 13, y - 26, 26, 17, 3, '#2a0f19', '#0b1020', 1.5);
+  circ(c, x, y - 4, 3.5, '#ffb000', null);
+}
+
+/**
+ * Paint every static element that intersects the given world rectangle.
+ * `floorOnly` leaves out walls, furniture and consoles: the first-person view builds those itself.
+ */
+export function paintStatic(c: C, x0: number, y0: number, w: number, h: number, roomLabel: (r: Room) => string, lang: Lang, floorOnly = false) {
   const hit = (x: number, y: number, rw: number, rh: number, pad = 60) => x < x0 + w + pad && x + rw > x0 - pad && y < y0 + h + pad && y + rh > y0 - pad;
 
   // engine nozzles sticking out of the hull
-  for (const ty of [7.2, 12.8]) {
+  for (const ty of floorOnly ? [] : [7.2, 12.8]) {
     const x = 6 * TILE, y = ty * TILE;
     if (!hit(x - 10, y - 30, 3 * TILE, 60)) continue;
     box(c, x + 16, y - 27, 64, 54, 8, '#3a4468');
@@ -424,7 +435,7 @@ export function paintStatic(c: C, x0: number, y0: number, w: number, h: number, 
   }
 
   // walls (the margin below also catches tall fronts that reach up into this area)
-  for (let ty = ty0; ty <= Math.min(GRID_H - 1, ty1 + 1); ty++) for (let tx = tx0; tx <= tx1; tx++) {
+  for (let ty = ty0; !floorOnly && ty <= Math.min(GRID_H - 1, ty1 + 1); ty++) for (let tx = tx0; tx <= tx1; tx++) {
     if (isTall(tx, ty)) { paintTallWall(c, tx, ty); continue; }
     if (!structural(tx, ty)) continue;
     const x = tx * TILE, y = ty * TILE;
@@ -450,12 +461,12 @@ export function paintStatic(c: C, x0: number, y0: number, w: number, h: number, 
   }
   // edges where a tall front ends
   c.fillStyle = '#7685b5';
-  for (let ty = ty0; ty <= Math.min(GRID_H - 1, ty1 + 1); ty++) for (let tx = tx0; tx <= tx1; tx++) {
+  for (let ty = ty0; !floorOnly && ty <= Math.min(GRID_H - 1, ty1 + 1); ty++) for (let tx = tx0; tx <= tx1; tx++) {
     if (!isTall(tx, ty)) continue;
     if (!isTall(tx - 1, ty)) c.fillRect(tx * TILE, (ty - 1) * TILE, 3, TILE * 2);
     if (!isTall(tx + 1, ty)) c.fillRect((tx + 1) * TILE - 3, (ty - 1) * TILE, 3, TILE * 2);
   }
-  for (const d of wallDecor()) {
+  for (const d of floorOnly ? [] : wallDecor()) {
     if (!hit(d.x, d.y, d.w, d.h)) continue;
     paintDecor(c, d, lang);
     if (d.kind === 'lamp' || d.kind === 'growlamp' || d.kind === 'window') {
@@ -492,18 +503,18 @@ export function paintStatic(c: C, x0: number, y0: number, w: number, h: number, 
     for (let k = -13; k <= 9; k += 8) c.fillRect(v.x - 19, v.y + k, 38, 4);
   }
 
+  if (floorOnly) return;
+
   // task consoles
   for (const s of STATIONS) {
     if (!hit(s.x - 30, s.y - 40, 60, 70) || s.type === 'scan') continue;
-    console_(c, s.x, s.y, s.type);
+    paintConsole(c, s.x, s.y, s.type);
   }
   for (const f of FIX_STATIONS) {
     if (!hit(f.x - 30, f.y - 40, 60, 70)) continue;
-    box(c, f.x - 19, f.y - 32, 38, 34, 6, '#7a3344');
-    box(c, f.x - 13, f.y - 26, 26, 17, 3, '#2a0f19', '#0b1020', 1.5);
-    circ(c, f.x, f.y - 4, 3.5, '#ffb000', null);
+    paintPanel(c, f.x, f.y);
   }
 
-  for (const p of PROPS) if (hit(p.x * TILE, p.y * TILE, p.w * TILE, p.h * TILE, 90)) prop(c, p);
+  for (const p of PROPS) if (hit(p.x * TILE, p.y * TILE, p.w * TILE, p.h * TILE, 90)) paintProp(c, p);
   void BUTTON;
 }

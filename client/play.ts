@@ -9,6 +9,7 @@ import { prefs, savePrefs } from './prefs';
 import { t } from './i18n';
 import type { Input, Key } from './input';
 import type { Renderer, Marker, Frame } from './render/renderer';
+import { FirstPerson } from './render/fps';
 import { LocalSession, type Session } from './session';
 import { openMinigame, type OpenGame } from './minigames';
 import { MeetingUI } from './ui/meeting';
@@ -27,6 +28,7 @@ const ICONS: Record<string, string> = {
   emergency: '<path d="M5 18h14M7 18v-4a5 5 0 0 1 10 0v4M12 3v2M4 7l2 1.5M20 7l-2 1.5"/>',
   map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zm6-2v14m6-12v14"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  view: '<path d="M2 12s3.5-6.500 10-6.500S22 12 22 12s-3.5 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 };
 const icon = (name: string) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 
@@ -77,6 +79,8 @@ export class Play {
   private dangerEl: HTMLElement;
   private beatIn = 0;
   private finalFor = 0;
+  private fps: FirstPerson | null = null;
+  private lastDir: { x: number; y: number } | null = null;
 
   constructor(
     root: HTMLElement,
@@ -122,13 +126,53 @@ export class Play {
     this.el = h('div', { class: 'hud' },
       this.dangerEl, this.blindfold, this.clock,
       h('div', { class: 'top-left' }, h('div', { class: 'progress' }, this.taskBarLabel, h('div', { class: 'track' }, this.taskBar)), h('div', { class: 'tasks' }, this.taskHead, this.taskList)),
-      h('div', { class: 'top-right' }, this.where, tool('map', t('mapBtn'), () => this.toggleMap()), tool('menu', t('menu'), () => this.toggleMenu())),
+      h('div', { class: 'top-right' }, this.where, tool('view', t('viewSwitch'), () => this.toggleView()), tool('map', t('mapBtn'), () => this.toggleMap()), tool('menu', t('menu'), () => this.toggleMenu())),
       this.banner, this.note, this.ventRow, this.fastBtn, bar, this.overlays);
     root.appendChild(this.el);
 
     input.enabled = true;
     input.onKey = (k) => this.key(k);
     session.onEvent = (e) => this.event(e);
+    if (prefs.view === 'first') this.applyView();
+  }
+
+  // ------------------------------------------------------------ point of view
+
+  private toggleView() {
+    prefs.view = this.fps ? 'top' : 'first';
+    savePrefs();
+    this.applyView();
+  }
+
+  /** Switch between the view from above and first person, as the settings say. */
+  private applyView() {
+    const want = prefs.view === 'first';
+    const fps = want ? FirstPerson.get(this.renderer) : null;
+    if (want && !fps) { toast(t('no3d')); prefs.view = 'top'; savePrefs(); }
+    if (fps) {
+      fps.show(true);
+      // keep looking the way you were walking, or else towards the table
+      if (this.seq !== -1) fps.faceTowards(this.lastDir?.x ?? BUTTON.x - this.x, this.lastDir?.y ?? (BUTTON.y - this.y || 1));
+    } else this.leaveFirst();
+    this.fps = fps;
+    this.input.firstPerson = !!fps;
+    this.input.clear();
+    this.el.classList.toggle('first', !!fps);
+  }
+
+  private leaveFirst() {
+    this.fps?.show(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  /** Drags, mouse and arrow keys turn the head; panels give the mouse back. */
+  private look(v: View, dt: number) {
+    if (!this.fps) return;
+    const free = !this.game && !this.menuEl && !this.map && !this.meeting && !this.death?.el.isConnected && v.phase === 'play';
+    this.input.lookable = free;
+    if (document.pointerLockElement && (!free || !this.ventRow.hidden)) document.exitPointerLock();
+    const drag = this.input.takeLook();
+    if (free) this.fps.turn(drag.x + this.input.turnKeys() * 440 * dt, drag.y);
   }
 
   // ------------------------------------------------------------ input
@@ -141,7 +185,8 @@ export class Play {
       return;
     }
     if (this.meeting || this.menuEl) return;
-    if (k === 'use') { if (!this.game) this.doUse(); }
+    if (k === 'view') { if (!this.game && !this.map) this.toggleView(); }
+    else if (k === 'use') { if (!this.game) this.doUse(); }
     else if (k === 'kill') this.doKill();
     else if (k === 'report') this.doReport();
     else if (k === 'vent') this.doVent();
@@ -284,6 +329,7 @@ export class Play {
         slider(t('music'), 'music'), slider(t('sfx'), 'sfx'), slider(t('ambience'), 'ambience'),
         h('div', { class: 'menu-actions' },
           button(t('resume'), () => this.toggleMenu(), 'key primary'),
+          button(t(this.fps ? 'viewTop' : 'viewFirst'), () => { this.toggleMenu(); this.toggleView(); }, 'key'),
           document.fullscreenEnabled && !nativeApp() ? button(t('fullscreen'), () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }, 'key') : null,
           button(t('quit'), () => this.callbacks.quit(), 'key danger'))));
     this.overlays.appendChild(this.menuEl);
@@ -394,7 +440,12 @@ export class Play {
       this.cine = endCine(v, { again: this.callbacks.again, againLabel: this.callbacks.againLabel, quit: this.callbacks.quit });
     }
     if (this.cine) this.overlays.appendChild(this.cine.el);
-    if (p === 'play' && prev && prev !== 'play') { this.renderer.flash('#0b1020', 0.9); audio.door(0.5); }
+    if (p === 'play' && prev && prev !== 'play') {
+      this.renderer.flash('#0b1020', 0.9);
+      audio.door(0.5);
+      this.lastDir = null;
+      this.fps?.faceTowards(BUTTON.x - this.x, BUTTON.y - this.y || 1);
+    }
     this.el.classList.toggle('playing', p === 'play');
   }
 
@@ -425,7 +476,9 @@ export class Play {
     this.prevAlive = v.you.alive;
 
     // movement (predicted locally, verified by the authority)
-    const axis = this.input.axis();
+    this.look(v, dt);
+    const push = this.input.axis();
+    const axis = this.fps ? this.fps.steer(push) : push;
     const held = !!v.hide && v.you.role === 'imp' && v.hide.headStart > 0;
     const can = v.phase === 'play' && !this.game && !this.menuEl && !this.map && !v.you.vent && !held;
     this.moving = can && (axis.x !== 0 || axis.y !== 0);
@@ -441,6 +494,7 @@ export class Play {
         this.y = Math.max(0, Math.min(WORLD_H, this.y + axis.y * speed));
       }
       if (Math.abs(axis.x) > 0.3) this.facing = axis.x > 0 ? 1 : -1;
+      this.lastDir = axis;
       this.dirty = true;
     }
     this.sendTimer -= dt;
@@ -585,15 +639,19 @@ export class Play {
       else if (use?.kind === 'button') highlight = { x: BUTTON.x, y: BUTTON.y + 6, r: 40, color: use.ready ? '#ff5a6a' : '#8b97ad' };
     }
     const metal = (x: number, y: number) => !['quarters', 'garden'].includes(roomAt(x, y));
-    this.renderer.render({
+    const frame: Frame = {
       view: v, selfX: this.x, selfY: this.y, selfMoving: this.moving, selfFacing: this.facing,
       time: this.time, dt, markers, highlight, targetId: this.killTarget(v),
       cinematic: v.phase !== 'play',
       onStep: (x, y, self) => {
         const d = Math.hypot(x - this.x, y - this.y);
-        audio.footstep(self ? 0.45 : Math.max(0, 1 - d / 420) * 0.75, self ? 0 : (x - this.x) / 320, metal(x, y));
+        // in first person, left and right follow the way you are looking
+        const side = this.fps ? (x - this.x) * Math.cos(this.fps.yaw) + (y - this.y) * Math.sin(this.fps.yaw) : x - this.x;
+        audio.footstep(self ? 0.45 : Math.max(0, 1 - d / 420) * 0.75, self ? 0 : side / 320, metal(x, y));
       },
-    });
+    };
+    if (this.fps) { this.fps.render(frame); return; }
+    this.renderer.render(frame);
     this.drawArrows(v, markers);
   }
 
@@ -632,6 +690,8 @@ export class Play {
   }
 
   dispose() {
+    this.leaveFirst();
+    this.input.firstPerson = false;
     this.closeGame();
     this.meeting?.dispose();
     this.cine?.dispose();

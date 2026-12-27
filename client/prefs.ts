@@ -11,6 +11,7 @@ export interface Prefs {
   quality: 'low' | 'medium' | 'high';
   shake: boolean;
   voices: boolean;
+  view: 'top' | 'first';
   server: string;
   lanAddress: string;
   setup: Partial<Settings>;
@@ -30,6 +31,7 @@ const defaults: Prefs = {
   quality: coarse ? 'medium' : 'high',
   shake: !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches),
   voices: true,
+  view: 'top',
   server: '',
   lanAddress: '',
   setup: {},

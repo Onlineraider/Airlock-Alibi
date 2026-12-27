@@ -26,6 +26,9 @@ body { -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user
 input, .prose, .chat-log { user-select: text; -webkit-user-select: text; }
 #app { position: fixed; inset: 0; }
 #world { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+/* first person: drawn over the map view, which keeps receiving the input */
+.view3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.view3d[hidden] { display: none; }
 #play { position: absolute; inset: 0; pointer-events: none; }
 h1, h2, h3 { font-family: var(--display); font-weight: 800; line-height: 1.05; }
 h2 { font-size: clamp(20px, 3.4vmin, 28px); }
@@ -195,6 +198,8 @@ input[type=text].code { flex: 1; min-width: 0; text-align: center; letter-spacin
 @keyframes pulse { 50% { box-shadow: 0 0 26px 4px rgba(255,77,94,.7); } }
 .note { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background: rgba(10,15,32,.8); border-radius: 8px; padding: 6px 14px; font-size: 14px; color: var(--cyan); text-align: center; max-width: 44vw; }
 .fast { position: absolute; top: 62px; right: max(8px, var(--safe-r)); }
+.hud.first .fast { top: auto; bottom: 46px; right: auto; left: 50%; transform: translateX(-50%); }
+.hud.first .vent-row { bottom: 26%; }
 .hide-clock { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); text-align: center; background: rgba(10,15,32,.82); border: 2px solid var(--edge); border-radius: 12px; padding: 2px 18px 6px; min-width: 150px; max-width: 46vw; }
 .hide-clock b { display: block; font: 800 clamp(24px, 6vmin, 40px) var(--display); font-variant-numeric: tabular-nums; line-height: 1.15; }
 .hide-clock span { display: block; font-size: clamp(11px, 2.3vmin, 14px); color: var(--dim); }

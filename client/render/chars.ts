@@ -8,6 +8,7 @@ export type Mood = 'idle' | 'happy' | 'angry' | 'shock' | 'sus' | 'dead' | 'clos
 export interface CharOpts {
   color: number;
   outfit?: number;        // packed, see shared/looks
+  back?: boolean;         // seen from behind (first-person view)
   t: number;              // seconds, drives idle animation
   walk?: number;          // walk cycle phase, 0 when standing
   moving?: boolean;
@@ -95,12 +96,15 @@ export function drawChar(c: CanvasRenderingContext2D, o: CharOpts) {
   c.translate(0, -bob);
   c.rotate(lean);
 
+  const back = !!o.back;
   // air pack on the back
-  c.fillStyle = '#c3cde4';
-  rr(c, -facing * 15 - 6, -27, 12, 19, 5); c.fill(); c.stroke();
-  c.fillStyle = col.shade;
-  c.fillRect(-facing * 15 - 4, -21, 8, 3);
-  wearBehind(c, fit.wear, facing, o.t, moving);
+  if (!back) {
+    c.fillStyle = '#c3cde4';
+    rr(c, -facing * 15 - 6, -27, 12, 19, 5); c.fill(); c.stroke();
+    c.fillStyle = col.shade;
+    c.fillRect(-facing * 15 - 4, -21, 8, 3);
+    wearBehind(c, fit.wear, facing, o.t, moving);
+  }
   const sleeve = sleeveOf(fit.wear);
 
   // back arm
@@ -143,7 +147,7 @@ export function drawChar(c: CanvasRenderingContext2D, o: CharOpts) {
     c.lineTo(-11, -6);
     c.quadraticCurveTo(-15, -9, -11, -27);
     c.clip();
-    paintWear(c, fit.wear, facing);
+    paintWear(c, fit.wear, facing, back);
     c.restore();
   }
   // painting a garment changes the pen and the path, so trace the outline again
@@ -155,12 +159,22 @@ export function drawChar(c: CanvasRenderingContext2D, o: CharOpts) {
   c.quadraticCurveTo(-15, -9, -11, -27);
   c.closePath();
   c.stroke();
-  if (!fit.wear) {
+  if (!fit.wear && !back) {
     c.fillStyle = Math.sin(o.t * 3 + o.color * 2) > 0.4 ? '#aef6ff' : '#4c6b80';
     c.beginPath(); c.arc(facing * 3, -18, 2.2, 0, Math.PI * 2); c.fill();
   }
 
   drawArm(facing, sleeve ?? col.hex);
+
+  if (back) {
+    // from behind the air pack sits in the middle, a cape over everything
+    c.fillStyle = '#c3cde4'; c.strokeStyle = ink; c.lineWidth = 2.4;
+    rr(c, -9, -28, 18, 20, 6); c.fill(); c.stroke();
+    c.fillStyle = col.shade;
+    c.fillRect(-6, -21, 12, 3.5);
+    c.fillRect(-6, -15, 12, 2);
+    wearBehind(c, fit.wear, facing, o.t, moving);
+  }
 
   // antenna
   const sway = Math.sin(o.t * 5 + o.color) * (moving ? 3.5 : 1) - (moving ? facing * 4 : 0);
@@ -187,25 +201,29 @@ export function drawChar(c: CanvasRenderingContext2D, o: CharOpts) {
   c.fillStyle = 'rgba(255,255,255,.55)';
   c.beginPath(); c.ellipse(-7, -54, 5.5, 2.8, -0.6, 0, Math.PI * 2); c.fill();
 
-  // visor with face
-  // standing around, they glance about
-  const glance = o.look ?? (!moving && o.mood !== 'dead' && o.t > 0 ? { x: Math.round(Math.sin(o.t * 0.7 + o.color * 2.3) * 1.4) * 0.8, y: Math.sin(o.t * 0.43 + o.color) > 0.8 ? -0.8 : 0 } : undefined);
-  const vx = facing * 3.5 + (glance?.x ?? 0) * 2;
-  const vy = -40 + (glance?.y ?? 0) * 1.5;
-  c.fillStyle = '#101a2e';
-  rr(c, vx - 13.5, vy - 9, 27, 18, 8.5); c.fill(); c.stroke();
-  c.save();
-  rr(c, vx - 13.5, vy - 9, 27, 18, 8.5); c.clip();
-  c.fillStyle = 'rgba(130,190,255,.14)';
-  c.beginPath(); c.moveTo(vx - 14, vy - 9); c.lineTo(vx + 2, vy - 9); c.lineTo(vx - 12, vy + 9); c.lineTo(vx - 14, vy + 9); c.fill();
-  const eyeX = vx + facing * 1.2 + (glance?.x ?? 0) * 2, eyeY = vy + (glance?.y ?? 0);
-  eyes(c, o.mood ?? 'idle', eyeX, eyeY, o.t, o.color);
-  c.restore();
+  let eyeX = 0, eyeY = 0;
+  if (!back) {
+    // visor with face
+    // standing around, they glance about
+    const glance = o.look ?? (!moving && o.mood !== 'dead' && o.t > 0 ? { x: Math.round(Math.sin(o.t * 0.7 + o.color * 2.3) * 1.4) * 0.8, y: Math.sin(o.t * 0.43 + o.color) > 0.8 ? -0.8 : 0 } : undefined);
+    const vx = facing * 3.5 + (glance?.x ?? 0) * 2;
+    const vy = -40 + (glance?.y ?? 0) * 1.5;
+    c.fillStyle = '#101a2e';
+    rr(c, vx - 13.5, vy - 9, 27, 18, 8.5); c.fill(); c.stroke();
+    c.save();
+    rr(c, vx - 13.5, vy - 9, 27, 18, 8.5); c.clip();
+    c.fillStyle = 'rgba(130,190,255,.14)';
+    c.beginPath(); c.moveTo(vx - 14, vy - 9); c.lineTo(vx + 2, vy - 9); c.lineTo(vx - 12, vy + 9); c.lineTo(vx - 14, vy + 9); c.fill();
+    eyeX = vx + facing * 1.2 + (glance?.x ?? 0) * 2; eyeY = vy + (glance?.y ?? 0);
+    eyes(c, o.mood ?? 'idle', eyeX, eyeY, o.t, o.color);
+    c.restore();
+  }
 
   // ear cap
   c.fillStyle = col.shade;
   c.beginPath(); c.arc(-facing * 16, -41, 4.6, 0, Math.PI * 2); c.fill(); c.stroke();
-  if (fit.face) paintFace(c, fit.face, { facing, eyeX, eyeY, t: o.t, moving });
+  if (back) { c.beginPath(); c.arc(facing * 16, -41, 4.6, 0, Math.PI * 2); c.fill(); c.stroke(); }
+  else if (fit.face) paintFace(c, fit.face, { facing, eyeX, eyeY, t: o.t, moving });
   if (fit.hat) paintHat(c, fit.hat, facing, o.t);
   c.restore();
 }
