@@ -120,6 +120,8 @@ for (const size of [SIZES[0], SIZES[2]]) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(() => {
+    // test browsers capture the pointer erratically: check dragging without it, and the captured mouse below
+    Element.prototype.requestPointerLock = () => Promise.reject(new Error('off in tests'));
     if (!localStorage.getItem('airlock-alibi:prefs')) localStorage.setItem('airlock-alibi:prefs', JSON.stringify({ lang: 'de', name: 'Test', music: 0, sfx: 0, ambience: 0, shake: false, server: '127.0.0.1:9' }));
   });
   await page.goto(URL_);
@@ -158,12 +160,24 @@ for (const size of [SIZES[0], SIZES[2]]) {
   await page.waitForTimeout(200);
   const after = await looking();
   check(after[0] - before[0] > 0.4 && after[1] > before[1], `${size.name}: dragging turns the head (${before} -> ${after})`);
-  await page.evaluate(() => document.exitPointerLock());
+  if (!size.touch) {
+    // a captured mouse looks around without a button, and one wild jump is ignored
+    const start = await looking();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => document.getElementById('world') });
+      for (const movementX of [60, 4000, 60]) document.dispatchEvent(new MouseEvent('mousemove', { movementX }));
+    });
+    await page.waitForTimeout(200);
+    const turned = (await looking())[0] - start[0];
+    await page.evaluate(() => { delete document.pointerLockElement; });
+    check(turned > 0.3 && turned < 0.5, `${size.name}: the captured mouse turns, without jumps (${turned.toFixed(2)})`);
+  }
+  const held = (await looking())[0];
   await page.keyboard.down('ArrowLeft');
   await page.waitForTimeout(400);
   await page.keyboard.up('ArrowLeft');
   await page.waitForTimeout(150);
-  check((await looking())[0] < after[0] - 0.3, `${size.name}: the arrow keys turn`);
+  check((await looking())[0] < held - 0.3, `${size.name}: the arrow keys turn`);
 
   await click('Ansicht wechseln');
   check((await shown()) === 0 && (await view()) === 'top', `${size.name}: the button switches to the view from above`);

@@ -35,7 +35,11 @@ export class Input {
     window.addEventListener('blur', () => { this.held.clear(); this.looks.clear(); this.release(); });
     // with the pointer locked the mouse looks around without a button held
     document.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement && this.firstPerson && this.enabled && this.lookable) { this.lookX += e.movementX * 0.6; this.lookY += e.movementY * 0.6; }
+      if (!document.pointerLockElement || !this.firstPerson || !this.enabled || !this.lookable) return;
+      // some browsers report one enormous jump when they capture the pointer
+      if (Math.abs(e.movementX) > 250 || Math.abs(e.movementY) > 250) return;
+      this.lookX += e.movementX * 0.6;
+      this.lookY += e.movementY * 0.6;
     });
     window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.setTouch(true); }, true);
   }
@@ -67,7 +71,8 @@ export class Input {
     area.addEventListener('pointermove', (e) => {
       const look = this.looks.get(e.pointerId);
       if (look) {
-        if (this.lookable) { this.lookX += e.clientX - look.x; this.lookY += e.clientY - look.y; }
+        // a captured mouse is read above; counting it here too would double it
+        if (this.lookable && !(e.pointerType === 'mouse' && document.pointerLockElement)) { this.lookX += e.clientX - look.x; this.lookY += e.clientY - look.y; }
         look.x = e.clientX; look.y = e.clientY;
         return;
       }
