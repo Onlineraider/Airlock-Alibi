@@ -743,7 +743,8 @@ function settings() {
         window.AIRLOCK_CONFIG?.lan ? null : h('details', {}, h('summary', {}, t('advanced')), serverField(() => {}))),
       h('div', {},
         segmented<'de' | 'en'>(t('language'), [['de', 'Deutsch'], ['en', 'English']], prefs.lang, (v) => { prefs.lang = v; savePrefs(); document.documentElement.lang = v; renderer.invalidate(); paintRotate(); settings(); }),
-        segmented<'top' | 'first'>(t('view'), [['top', t('viewTop')], ['first', t('viewFirst')]], prefs.view, (v) => { prefs.view = v; savePrefs(); }),
+        segmented<'top' | 'first'>(t('view'), [['top', '2D'], ['first', '3D']], prefs.view, (v) => { prefs.view = v; savePrefs(); }),
+        segmented<'circle' | 'front'>(t('sight'), [['circle', t('sightCircle')], ['front', t('sightFront')]], prefs.sight, (v) => { prefs.sight = v; savePrefs(); }),
         segmented<'low' | 'medium' | 'high'>(t('quality'), [['low', t('low')], ['medium', t('medium')], ['high', t('high')]], prefs.quality, (v) => { prefs.quality = v; savePrefs(); renderer.resize(); renderer.invalidate(); }),
         segmented(t('shake'), [[true, t('on')], [false, t('off')]], prefs.shake, (v) => { prefs.shake = v; savePrefs(); }),
         // the app already fills the screen

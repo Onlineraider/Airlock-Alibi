@@ -80,6 +80,8 @@ export class Play {
   private beatIn = 0;
   private finalFor = 0;
   private fps: FirstPerson | null = null;
+  /** The view of this match: it starts as the settings say, the eye button switches it. */
+  private first = prefs.view === 'first';
   private lastDir: { x: number; y: number } | null = null;
 
   constructor(
@@ -133,22 +135,20 @@ export class Play {
     input.enabled = true;
     input.onKey = (k) => this.key(k);
     session.onEvent = (e) => this.event(e);
-    if (prefs.view === 'first') this.applyView();
+    if (this.first) this.applyView();
   }
 
   // ------------------------------------------------------------ point of view
 
   private toggleView() {
-    prefs.view = this.fps ? 'top' : 'first';
-    savePrefs();
+    this.first = !this.fps;
     this.applyView();
   }
 
-  /** Switch between the view from above and first person, as the settings say. */
+  /** Switch between the view from above and first person. */
   private applyView() {
-    const want = prefs.view === 'first';
-    const fps = want ? FirstPerson.get(this.renderer) : null;
-    if (want && !fps) { toast(t('no3d')); prefs.view = 'top'; savePrefs(); }
+    const fps = this.first ? FirstPerson.get(this.renderer) : null;
+    if (this.first && !fps) { toast(t('no3d')); this.first = false; }
     if (fps) {
       fps.show(true);
       // keep looking the way you were walking, or else towards the table
@@ -330,6 +330,7 @@ export class Play {
         h('div', { class: 'menu-actions' },
           button(t('resume'), () => this.toggleMenu(), 'key primary'),
           button(t(this.fps ? 'viewTop' : 'viewFirst'), () => { this.toggleMenu(); this.toggleView(); }, 'key'),
+          this.fps ? button(t(prefs.sight === 'circle' ? 'radarOff' : 'radarOn'), () => { prefs.sight = prefs.sight === 'circle' ? 'front' : 'circle'; savePrefs(); this.toggleMenu(); }, 'key') : null,
           document.fullscreenEnabled && !nativeApp() ? button(t('fullscreen'), () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }, 'key') : null,
           button(t('quit'), () => this.callbacks.quit(), 'key danger'))));
     this.overlays.appendChild(this.menuEl);

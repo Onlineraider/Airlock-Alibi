@@ -113,7 +113,7 @@ for (const size of SIZES) {
 }
 
 // ------------------------------------------------------------ first person
-for (const size of [SIZES[0], SIZES[2]]) {
+for (const size of SIZES) {
   console.log(`first person ${size.name}`);
   const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, hasTouch: size.touch });
   const page = await context.newPage();
@@ -131,7 +131,7 @@ for (const size of [SIZES[0], SIZES[2]]) {
   const shown = () => page.evaluate(() => [...document.querySelectorAll('.view3d')].filter((c) => getComputedStyle(c).display !== 'none').length);
 
   await click('Einstellungen');
-  await page.getByRole('radio', { name: 'Ich-Perspektive (3D)', exact: true }).click();
+  await page.getByRole('radio', { name: '3D', exact: true }).click();
   check((await view()) === 'first', `${size.name}: the setting is saved`);
   await click('Zurück');
   await click('Sofort spielen');
@@ -179,13 +179,23 @@ for (const size of [SIZES[0], SIZES[2]]) {
   await page.waitForTimeout(150);
   check((await looking())[0] < held - 0.3, `${size.name}: the arrow keys turn`);
 
+  const map = () => page.evaluate(() => document.querySelector('.view3d.marks').dataset.map);
+  check((await map()) === 'circle', `${size.name}: the radar is on to begin with`);
+  await click('Menü');
+  const over = await page.evaluate(() => [...document.querySelectorAll('.game-menu')].some((e) => e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().bottom > innerHeight));
+  check(!over, `${size.name}: the match menu fits in 3D`);
+  await click('Radar aus');
+  await page.waitForTimeout(200);
+  check((await map()) === 'front', `${size.name}: the radar can be switched off in the match`);
+  await click('Menü');
+  await click('Radar an');
   await click('Ansicht wechseln');
-  check((await shown()) === 0 && (await view()) === 'top', `${size.name}: the button switches to the view from above`);
+  check((await shown()) === 0 && (await view()) === 'first', `${size.name}: the button switches this match only`);
   await page.keyboard.press('KeyC');
   await page.waitForTimeout(200);
-  check((await shown()) === 2 && (await view()) === 'first', `${size.name}: C switches back`);
+  check((await shown()) === 2, `${size.name}: C switches back`);
   await click('Menü');
-  await click('Von oben');
+  await click('Von oben (2D)');
   check((await shown()) === 0 && (await page.locator('.game-menu').count()) === 0, `${size.name}: the menu switches the view and closes`);
   await click('Menü');
   await click('Ich-Perspektive (3D)');
@@ -195,6 +205,13 @@ for (const size of [SIZES[0], SIZES[2]]) {
   await page.locator('.title-screen').waitFor({ timeout: 5000 });
   await page.waitForTimeout(1200);
   check((await shown()) === 0, `${size.name}: the menus show the station from above`);
+  // a switched view does not change how the next match starts
+  await click('Sofort spielen');
+  await page.locator('.hud.playing').waitFor({ timeout: 20000 });
+  check((await shown()) === 2, `${size.name}: the next match starts in the default view`);
+  await click('Menü');
+  await click('Zum Hauptmenü');
+  await page.locator('.title-screen').waitFor({ timeout: 5000 });
   check(errors.length === 0, `${size.name}: no page errors ${errors.join('; ')}`);
   await context.close();
 }

@@ -30,14 +30,17 @@ Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingeste
 
 ## Ich-Perspektive (3D)
 
-Du kannst die Station auch aus den Augen deiner Figur sehen. Umschalten mit dem **Augen-Knopf** oben rechts, der Taste **C**, im Spielmenü oder unter **Einstellungen → Ansicht**. Die Wahl bleibt gespeichert.
+Du kannst die Station auch aus den Augen deiner Figur sehen. Unter **Einstellungen** legst du zwei Dinge fest:
+
+- **Standard-Ansicht** (2D oder 3D): damit beginnt jede Runde. Während der Runde wechselst du mit dem **Augen-Knopf** oben rechts, der Taste **C** oder im Spielmenü; das gilt nur für diese Runde.
+- **Sichtfeld in 3D**: Bei **Kreis + Radar** (Voreinstellung) zeigt ein rundes Radar oben rechts alle Figuren in deiner Sichtweite, auch hinter dir: Punkte in Spielerfarbe, ein Kreuz für Gefundene, ein Pfeil am Rand für alles, was weiter weg ist. Der helle Keil ist das, was du gerade auf dem Bildschirm siehst. Bei **Nur vorn** gibt es stattdessen die kleine Stationskarte ohne Figuren. Das Radar lässt sich auch im Spielmenü an- und ausschalten.
 
 | | Umsehen | Laufen |
 |---|---|---|
 | Handy/Tablet | rechts wischen | links Joystick |
 | PC | Maus (ins Bild klicken, **Esc** gibt den Zeiger frei), Pfeil links/rechts | W A S D, Pfeil hoch/runter |
 
-Die Regeln sind in beiden Ansichten gleich: Figuren siehst du nur in deiner Sichtweite, bei Lichtausfall wird es dunkel. Oben rechts liegt eine kleine Karte, Pfeile zeigen zum nächsten Auftrag. Nach vorn siehst du aber nur, wohin du schaust, hinter dir kann also jemand stehen. Die 3D-Ansicht braucht WebGL; ohne bleibt es bei der Ansicht von oben. Sie ist ohne Zusatzbibliothek gebaut (`client/render/fps.ts`), Figuren sind flach gezeichnet und drehen sich zu dir.
+Die Regeln sind in beiden Ansichten gleich: Figuren siehst du nur in deiner Sichtweite, bei Lichtausfall wird es dunkel, und das Radar zeigt nie mehr als die Ansicht von oben. Pfeile zeigen zum nächsten Auftrag. Die 3D-Ansicht braucht WebGL; ohne bleibt es bei der Ansicht von oben. Sie ist ohne Zusatzbibliothek gebaut (`client/render/fps.ts`), Figuren sind flach gezeichnet und drehen sich zu dir.
 
 ## Android-App
 

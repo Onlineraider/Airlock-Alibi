@@ -441,6 +441,12 @@ input[type=text].code { flex: 1; min-width: 0; text-align: center; letter-spacin
   .end-scroll .versus canvas { max-height: 34px; }
   .stats { margin: 0; }
   .stats b { font-size: 19px; line-height: 1.2; }
+  /* the match menu gets wider instead of taller */
+  .panel.game-menu { width: min(600px, 100%); }
+  .game-menu h2 { margin-bottom: 2px; }
+  .game-menu .field { padding: 0; }
+  .menu-actions { gap: 8px; margin-top: 8px; }
+  .menu-actions .key { min-height: 40px; padding: 6px 12px; }
 }
 @media (max-height: 360px) {
   .cine.end h1 { font-size: 28px; }

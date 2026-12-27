@@ -9,6 +9,7 @@ import type { View } from '../../shared/types';
 import { BUTTON, CORRIDORS, DOORS, FIX_STATIONS, GRID_H, GRID_W, PROPS, ROOMS, STATIONS, TILE, VENTS, WORLD_H, WORLD_W, roomAt, roomName, vent, type Prop } from '../../shared/map';
 import { prefs } from '../prefs';
 import { drawBody, drawChar, drawGhost, type Mood } from './chars';
+import { COLORS } from '../../shared/constants';
 import { isWall, paintDecor, paintTallWall, wallDecor } from './decor';
 import { paintConsole, paintPanel, paintProp, paintStatic, shade } from './mapart';
 import { hatInfo } from './outfits';
@@ -747,7 +748,9 @@ export class FirstPerson {
     if (!f.cinematic) this.names(f, actors, far);
     if (v.phase === 'play') {
       this.pointers(f);
-      this.minimap(f);
+      if (prefs.sight === 'circle') this.radar(f, actors);
+      else this.minimap(f);
+      this.hud.dataset.map = prefs.sight;
       if (!me.vent) {
         c.fillStyle = f.targetId !== null ? '#ff4d5e' : 'rgba(255,255,255,.75)';
         c.beginPath(); c.arc(W / 2, H / 2, f.targetId !== null ? 3.5 : 2, 0, Math.PI * 2); c.fill();
@@ -877,6 +880,82 @@ export class FirstPerson {
     c.strokeText(text, x, y);
     c.fillStyle = '#eef3ff';
     c.fillText(text, x, y);
+  }
+
+  /**
+   * All-round sight: a round map that turns with you, showing everyone the view
+   * from above would show, also those behind your back.
+   */
+  private radar(f: Frame, actors: ReturnType<Renderer['updateActors']>) {
+    const c = this.h2d, v: View = f.view;
+    // small enough to end above the buttons on the right, also on little phones
+    const size = Math.max(96, Math.min(176, this.h * (this.h < 360 ? 0.3 : 0.33))), rad = size / 2;
+    const cx = this.w - rad - 10 - this.safe.right, cy = (this.h < 360 ? 57 : 62) + this.safe.top + rad;
+    const range = Math.max(220, Math.min(620, this.vision * 1.15)), k = (rad - 7) / range;
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    // a place on the map as seen from here: up is ahead. Far things stick to the rim.
+    const spot = (mx: number, my: number) => {
+      const dx = mx - f.selfX, dy = my - f.selfY;
+      let x = (dx * cos + dy * sin) * k, y = (dy * cos - dx * sin) * k;
+      const d = Math.hypot(x, y), out = d > rad - 7;
+      if (out) { x *= (rad - 7) / d; y *= (rad - 7) / d; }
+      return { x: cx + x, y: cy + y, out, ang: Math.atan2(x, -y) };
+    };
+    const arrow = (p: { x: number; y: number; ang: number }) => {
+      c.save(); c.translate(p.x, p.y); c.rotate(p.ang);
+      c.beginPath(); c.moveTo(0, -7); c.lineTo(6, 5); c.lineTo(-6, 5); c.closePath(); c.fill(); c.stroke();
+      c.restore();
+    };
+
+    c.save();
+    c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(8,12,28,.84)'; c.fill();
+    c.save(); c.clip();
+    c.translate(cx, cy); c.rotate(-this.yaw); c.scale(k, k); c.translate(-f.selfX, -f.selfY);
+    c.fillStyle = 'rgba(104,122,180,.42)';
+    for (const q of CORRIDORS) c.fillRect(q.x * TILE, q.y * TILE, q.w * TILE, q.h * TILE);
+    for (const q of ROOMS) c.fillRect(q.x * TILE, q.y * TILE, q.w * TILE, q.h * TILE);
+    c.restore();
+    // what is on the screen right now
+    const half = Math.atan(this.w / 2 / this.focal);
+    c.fillStyle = 'rgba(94,234,212,.16)';
+    c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, rad, -Math.PI / 2 - half, -Math.PI / 2 + half); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(160,190,255,.55)'; c.lineWidth = 2;
+    c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.stroke();
+
+    c.lineWidth = 1.6; c.strokeStyle = '#0b1020';
+    for (const m of f.markers) {
+      const p = spot(m.x, m.y);
+      c.fillStyle = m.kind === 'task' ? '#ffd45e' : '#ff4d5e';
+      c.beginPath(); c.moveTo(p.x, p.y - 5); c.lineTo(p.x + 4.5, p.y); c.lineTo(p.x, p.y + 5); c.lineTo(p.x - 4.5, p.y); c.closePath(); c.fill(); c.stroke();
+    }
+    for (const b of v.bodies) {
+      const p = spot(b.x, b.y);
+      c.lineCap = 'round';
+      for (const [w, col] of [[6.5, '#fff'], [3.5, COLORS[b.color]?.hex ?? '#fff']] as const) {
+        c.lineWidth = w; c.strokeStyle = col;
+        c.beginPath(); c.moveTo(p.x - 4, p.y - 4); c.lineTo(p.x + 4, p.y + 4); c.moveTo(p.x + 4, p.y - 4); c.lineTo(p.x - 4, p.y + 4); c.stroke();
+      }
+    }
+    for (const { p, a, self, dead } of actors) {
+      if (self) continue;
+      const at = spot(a.x, a.y);
+      c.globalAlpha = a.vis * (dead ? 0.5 : 1);
+      c.fillStyle = COLORS[p.color]?.hex ?? '#fff';
+      c.strokeStyle = p.imp ? '#ff2d45' : '#fff';
+      c.lineWidth = p.imp ? 2.6 : 1.8;
+      if (at.out) arrow(at);
+      else { c.beginPath(); c.arc(at.x, at.y, 5.5, 0, Math.PI * 2); c.fill(); c.stroke(); }
+    }
+    c.globalAlpha = 1;
+    for (const q of v.hide?.pings ?? []) {
+      const p = spot(q.x, q.y), t = (f.time * 1.4) % 1;
+      c.strokeStyle = `rgba(255,77,94,${1 - t})`; c.lineWidth = 3;
+      c.beginPath(); c.arc(p.x, p.y, 4 + t * 11, 0, Math.PI * 2); c.stroke();
+    }
+    c.fillStyle = '#fff'; c.strokeStyle = '#0b1020'; c.lineWidth = 1.4;
+    c.beginPath(); c.moveTo(cx, cy - 7); c.lineTo(cx + 5, cy + 6); c.lineTo(cx, cy + 3); c.lineTo(cx - 5, cy + 6); c.closePath(); c.fill(); c.stroke();
+    c.restore();
   }
 
   private minimap(f: Frame) {
