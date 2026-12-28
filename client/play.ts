@@ -3,13 +3,14 @@ import type { GameEvent, Phase, TaskInst, View } from '../shared/types';
 import { KILL_RANGE, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../shared/constants';
 import { BUTTON, FIX_STATIONS, TILE, VENTS, WORLD_H, WORLD_W, roomAt, roomName, station, taskType, vent, type FixStation } from '../shared/map';
 import { Nav } from '../shared/nav';
+import { inCone, turnBetween } from '../shared/sight';
 import { audio } from './audio';
 import { nativeApp } from './lanhost';
 import { prefs, savePrefs } from './prefs';
 import { t } from './i18n';
 import type { Input, Key } from './input';
 import type { Renderer, Marker, Frame } from './render/renderer';
-import { FirstPerson } from './render/fps';
+import type { FirstPerson } from './render/fps';
 import { LocalSession, type Session } from './session';
 import { openMinigame, type OpenGame } from './minigames';
 import { MeetingUI } from './ui/meeting';
@@ -31,6 +32,9 @@ const ICONS: Record<string, string> = {
   view: '<path d="M2 12s3.5-6.500 10-6.500S22 12 22 12s-3.5 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 };
 const icon = (name: string) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+
+let view3d: typeof import('./render/fps') | null = null;
+const load3d = async () => (view3d ??= await import('./render/fps'));
 
 export class Play {
   readonly el: HTMLElement;
@@ -80,8 +84,13 @@ export class Play {
   private beatIn = 0;
   private finalFor = 0;
   private fps: FirstPerson | null = null;
-  /** The view of this match: it starts as the settings say, the eye button switches it. */
-  private first = prefs.view === 'first';
+  private gone = false;
+  /** First person or from above: a match starts as the host chose, the eye button switches. */
+  private first: boolean | null = null;
+  // the flashlight of 3d matches
+  private lit = false;      // only what lies ahead is visible to us right now
+  private aim = 0;          // where we look, radians in map coordinates
+  private sentAim = 99;
   private lastDir: { x: number; y: number } | null = null;
 
   constructor(
@@ -135,24 +144,32 @@ export class Play {
     input.enabled = true;
     input.onKey = (k) => this.key(k);
     session.onEvent = (e) => this.event(e);
-    if (this.first) this.applyView();
   }
 
   // ------------------------------------------------------------ point of view
 
   private toggleView() {
-    this.first = !this.fps;
+    this.first = !this.first;
     this.applyView();
   }
 
   /** Switch between the view from above and first person. */
   private applyView() {
-    const fps = this.first ? FirstPerson.get(this.renderer) : null;
+    if (this.first && !view3d) {
+      // the 3D view and its library are fetched the first time somebody wants them
+      load3d().then(() => { if (!this.gone) this.applyView(); }, (e) => {
+        console.warn('3D view did not load', e);
+        if (!this.gone && this.first) { toast(t('no3d')); this.first = false; }
+      });
+      return;
+    }
+    const fps = this.first ? view3d!.FirstPerson.get(this.renderer) : null;
     if (this.first && !fps) { toast(t('no3d')); this.first = false; }
     if (fps) {
       fps.show(true);
       // keep looking the way you were walking, or else towards the table
-      if (this.seq !== -1) fps.faceTowards(this.lastDir?.x ?? BUTTON.x - this.x, this.lastDir?.y ?? (BUTTON.y - this.y || 1));
+      if (this.session.view?.flashlight) fps.faceTowards(Math.cos(this.aim), Math.sin(this.aim));
+      else if (this.seq !== -1) fps.faceTowards(this.lastDir?.x ?? BUTTON.x - this.x, this.lastDir?.y ?? (BUTTON.y - this.y || 1));
     } else this.leaveFirst();
     this.fps = fps;
     this.input.firstPerson = !!fps;
@@ -200,7 +217,7 @@ export class Play {
     if (v.you.role !== 'imp' || !v.you.alive || v.you.vent) return null;
     let best: number | null = null, bd = KILL_RANGE;
     for (const p of v.players) {
-      if (p.id === v.you.id || !p.visible || !p.alive || p.imp || p.left) continue;
+      if (p.id === v.you.id || !p.visible || !p.alive || p.imp || p.left || !this.inLight(p.x, p.y)) continue;
       const d = Math.hypot(p.x - this.x, p.y - this.y);
       if (d <= bd && this.nav.los(this.x, this.y, p.x, p.y)) { bd = d; best = p.id; }
     }
@@ -209,7 +226,7 @@ export class Play {
 
   private reportTarget(v: View) {
     if (!v.you.alive || v.you.vent || v.hide) return null;
-    return v.bodies.find((b) => Math.hypot(b.x - this.x, b.y - this.y) <= REPORT_RANGE && this.nav.los(this.x, this.y, b.x, b.y)) ?? null;
+    return v.bodies.find((b) => Math.hypot(b.x - this.x, b.y - this.y) <= REPORT_RANGE && this.inLight(b.x, b.y) && this.nav.los(this.x, this.y, b.x, b.y)) ?? null;
   }
 
   private useTarget(v: View): { kind: 'fix'; fix: FixStation } | { kind: 'task'; task: TaskInst } | { kind: 'button'; ready: boolean } | null {
@@ -330,7 +347,6 @@ export class Play {
         h('div', { class: 'menu-actions' },
           button(t('resume'), () => this.toggleMenu(), 'key primary'),
           button(t(this.fps ? 'viewTop' : 'viewFirst'), () => { this.toggleMenu(); this.toggleView(); }, 'key'),
-          this.fps ? button(t(prefs.sight === 'circle' ? 'radarOff' : 'radarOn'), () => { prefs.sight = prefs.sight === 'circle' ? 'front' : 'circle'; savePrefs(); this.toggleMenu(); }, 'key') : null,
           document.fullscreenEnabled && !nativeApp() ? button(t('fullscreen'), () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }, 'key') : null,
           button(t('quit'), () => this.callbacks.quit(), 'key danger'))));
     this.overlays.appendChild(this.menuEl);
@@ -411,10 +427,48 @@ export class Play {
 
   // ------------------------------------------------------------ frame
 
+  private turned() { return this.lit && Math.abs(turnBetween(this.sentAim, this.aim)) > 0.04; }
+
+  /** Tell the authority where we are and, by flashlight, where we look. */
   private flush() {
-    if (!this.dirty) return;
+    const a = this.lit ? Math.round(this.aim * 1000) / 1000 : undefined;
+    if (this.dirty) this.session.act({ t: 'move', x: this.x, y: this.y, seq: this.seq, a });
+    else if (this.turned()) this.session.act({ t: 'aim', a: a! });
+    else return;
     this.dirty = false;
-    this.session.act({ t: 'move', x: this.x, y: this.y, seq: this.seq });
+    this.sentAim = this.aim;
+  }
+
+  private inLight(x: number, y: number) { return !this.lit || inCone(this.x, this.y, this.aim, x, y); }
+
+  /** Point the flashlight: the head in first person, else mouse, second thumb or the way you walk. */
+  private steerLight(walk: { x: number; y: number }, free: boolean, dt: number) {
+    if (this.fps) { this.aim = this.fps.yaw - Math.PI / 2; return; }
+    if (!free) return;
+    let want = this.input.aimAngle();
+    const m = this.input.mouse;
+    if (want === null && m && !this.input.touch) {
+      const me = this.renderer.worldToScreen(this.x, this.y), box = this.renderer.ctx.canvas.getBoundingClientRect();
+      const dx = m.x - box.left - me.x, dy = m.y - box.top - me.y;
+      if (Math.hypot(dx, dy) > 12) want = Math.atan2(dy, dx);
+    }
+    if (want === null && this.moving) want = Math.atan2(walk.y, walk.x);
+    if (want === null) return;
+    const step = 14 * dt;
+    this.aim += Math.max(-step, Math.min(step, turnBetween(this.aim, want)));
+    this.aim = Math.atan2(Math.sin(this.aim), Math.cos(this.aim));
+    if (Math.abs(Math.cos(this.aim)) > 0.25) this.facing = Math.cos(this.aim) > 0 ? 1 : -1;
+  }
+
+  /** What the screen may show: by flashlight, nobody outside the cone. */
+  private lightedView(v: View): View {
+    if (!this.lit) return v;
+    const me = v.you.id;
+    return {
+      ...v,
+      players: v.players.map((p) => (p.id === me || !p.visible || this.inLight(p.x, p.y) ? p : { ...p, visible: false })),
+      bodies: v.bodies.filter((b) => this.inLight(b.x, b.y)),
+    };
   }
 
   private enterPhase(v: View, prev: Phase | '') {
@@ -445,6 +499,9 @@ export class Play {
       this.renderer.flash('#0b1020', 0.9);
       audio.door(0.5);
       this.lastDir = null;
+      this.aim = Math.atan2(BUTTON.y - this.y, BUTTON.x - this.x);
+      this.sentAim = 99;
+      this.input.mouse = null;
       this.fps?.faceTowards(BUTTON.x - this.x, BUTTON.y - this.y || 1);
     }
     this.el.classList.toggle('playing', p === 'play');
@@ -462,6 +519,12 @@ export class Play {
       this.x = v.you.x;
       this.y = v.you.y;
       this.dirty = false;
+    }
+
+    if (this.first === null) {
+      this.first = v.flashlight;
+      this.aim = Math.atan2(BUTTON.y - this.y, BUTTON.x - this.x);
+      if (this.first) this.applyView();
     }
 
     if (v.phase !== this.phase) {
@@ -498,8 +561,12 @@ export class Play {
       this.lastDir = axis;
       this.dirty = true;
     }
+    this.lit = v.flashlight && v.you.alive && !v.you.vent;
+    const free = v.phase === 'play' && !this.game && !this.menuEl && !this.map;
+    if (v.flashlight) this.steerLight(axis, free && !v.you.vent, dt);
+    this.input.aimable = this.lit && !this.fps && free;
     this.sendTimer -= dt;
-    if (this.dirty && (!this.session.online || this.sendTimer <= 0 || !this.moving)) { this.flush(); this.sendTimer = 1 / 12; }
+    if (((this.dirty || this.turned()) && (!this.session.online || this.sendTimer <= 0)) || (this.dirty && !this.moving)) { this.flush(); this.sendTimer = 1 / 12; }
 
     this.updateAudio(v, dt);
     this.updateHud(v);
@@ -641,7 +708,7 @@ export class Play {
     }
     const metal = (x: number, y: number) => !['quarters', 'garden'].includes(roomAt(x, y));
     const frame: Frame = {
-      view: v, selfX: this.x, selfY: this.y, selfMoving: this.moving, selfFacing: this.facing,
+      view: this.lightedView(v), aim: this.lit ? this.aim : null, selfX: this.x, selfY: this.y, selfMoving: this.moving, selfFacing: this.facing,
       time: this.time, dt, markers, highlight, targetId: this.killTarget(v),
       cinematic: v.phase !== 'play',
       onStep: (x, y, self) => {
@@ -691,6 +758,7 @@ export class Play {
   }
 
   dispose() {
+    this.gone = true;
     this.leaveFirst();
     this.input.firstPerson = false;
     this.closeGame();

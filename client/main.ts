@@ -7,7 +7,7 @@ import './style.css';
 import qrcode from 'qrcode-generator';
 import { COLORS, DEFAULT_SETTINGS, cleanName, maxImpostorsFor, sanitizeSettings } from '../shared/constants';
 import type { LobbyListing, LobbyState, ErrorCode } from '../shared/protocol';
-import type { Difficulty, GameMode, RolePref, Settings } from '../shared/types';
+import type { Difficulty, GameMode, RolePref, Settings, ViewMode } from '../shared/types';
 import { TILE, WORLD_H, WORLD_W, roomCenter } from '../shared/map';
 import { audio } from './audio';
 import { PIECES, PLACES, type TrackId } from './music';
@@ -354,6 +354,11 @@ function ruleFields(s: Settings, set: (p: Partial<Settings>) => void) {
   ];
 }
 
+/** How a match is seen and how far around: the host's choice. */
+function sightField(s: Settings, set: (p: Partial<Settings>) => void) {
+  return segmented<ViewMode>(t('sightMode'), [['2d', t('sight2d')], ['3d', t('sight3d')]], s.view, (v) => set({ view: v }));
+}
+
 const singleSettings = () => sanitizeSettings(prefs.setup, DEFAULT_SETTINGS);
 let rolePref: RolePref = 'random';
 
@@ -373,6 +378,7 @@ function setup() {
       body: [h('div', { class: 'columns' },
         h('div', {},
           segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode, (v) => { set({ mode: v }); setup(); }),
+          sightField(s, set),
           stepper(t('bots'), s.botCount, 3, 11, 1, (v) => { set({ botCount: v }); if (imps) { const next = impOptions(); imps.replaceWith(next); imps = next; } }),
           imps),
         h('div', {},
@@ -390,7 +396,8 @@ function setup() {
 const myName = () => prefs.name || (prefs.lang === 'de' ? 'Du' : 'You');
 
 function quickPlay() {
-  startLocal(sanitizeSettings({ botCount: 7, impostors: 2, difficulty: 'normal' }), 'random');
+  // the view is the one you last hosted with
+  startLocal(sanitizeSettings({ botCount: 7, impostors: 2, difficulty: 'normal', view: singleSettings().view }), 'random');
 }
 
 function enterMatch(create: () => Play) {
@@ -451,7 +458,7 @@ function lobbyBrowser(): { el: HTMLElement; quickJoin: () => Promise<void> } {
       const li = h('li', { class: joinable(l) ? '' : 'closed' },
         portrait(l.color, 34, 'idle', false, l.look),
         h('div', {}, h('b', {}, t('lobbyOf', { p: l.host })),
-          h('small', {}, `${l.mode === 'hide' ? `${t('modeHide')}, ` : ''}${t(l.humans === 1 ? 'lobbyCount1' : 'lobbyCount', { n: l.players, max: l.max, h: l.humans })}, ${l.lang === 'de' ? 'Deutsch' : 'English'}`)),
+          h('small', {}, `${l.mode === 'hide' ? `${t('modeHide')}, ` : ''}${l.view === '3d' ? '3D, ' : ''}${t(l.humans === 1 ? 'lobbyCount1' : 'lobbyCount', { n: l.players, max: l.max, h: l.humans })}, ${l.lang === 'de' ? 'Deutsch' : 'English'}`)),
         joinable(l) ? button(t('join'), () => connect(l.code, false), 'key small') : h('span', { class: 'state' }, t(l.running ? 'lobbyRunning' : 'lobbyFull')));
       li.style.setProperty('--c', COLORS[l.color]?.hex ?? '#888');
       return li;
@@ -689,6 +696,7 @@ function lobby(session: NetSession, state: LobbyState) {
     const rules = host
       ? [
         segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode ?? 'classic', (v) => set({ mode: v })),
+        sightField(s, set),
         hosting || onLan() ? null : segmented(t('visibility'), [[false, t('private')], [true, t('public')]], s.isPublic, (v) => set({ isPublic: v })),
         s.mode === 'hide' ? null : segmented(t('impostors'), [[1, '1'], [2, '2'], [3, '3']], s.impostors, (v) => set({ impostors: v })),
         segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
@@ -696,8 +704,8 @@ function lobby(session: NetSession, state: LobbyState) {
       ]
       : [h('ul', { class: 'summary' },
         ...((s.mode === 'hide'
-          ? [[t('gameMode'), t('modeHide')], [t('difficulty'), t(s.difficulty)], [t('hideTime'), `${s.hideTime}s`], [t('hideVents'), s.hideVents], [t('tasks'), s.taskCount]]
-          : [[t('gameMode'), t('modeClassic')], [t('impostors'), s.impostors], [t('difficulty'), t(s.difficulty)], [t('killcd'), `${s.killCooldown}s`], [t('tasks'), s.taskCount], [t('discuss'), `${s.discussionTime}s`], [t('votetime'), `${s.votingTime}s`]]) as [string, string | number][])
+          ? [[t('gameMode'), t('modeHide')], [t('sightMode'), t(s.view === '3d' ? 'sight3d' : 'sight2d')], [t('difficulty'), t(s.difficulty)], [t('hideTime'), `${s.hideTime}s`], [t('hideVents'), s.hideVents], [t('tasks'), s.taskCount]]
+          : [[t('gameMode'), t('modeClassic')], [t('sightMode'), t(s.view === '3d' ? 'sight3d' : 'sight2d')], [t('impostors'), s.impostors], [t('difficulty'), t(s.difficulty)], [t('killcd'), `${s.killCooldown}s`], [t('tasks'), s.taskCount], [t('discuss'), `${s.discussionTime}s`], [t('votetime'), `${s.votingTime}s`]]) as [string, string | number][])
           .map(([k, v]) => h('li', {}, h('span', {}, k), h('b', {}, String(v)))))];
     const scroll = screen.querySelector('.panel-body')?.scrollTop ?? 0;
     const el = panel(t('lobby'), () => { session.leave(); net = null; if (hosting) endLan(); forgetRoom(); transition(() => multiplayer()); }, {
@@ -743,8 +751,6 @@ function settings() {
         window.AIRLOCK_CONFIG?.lan ? null : h('details', {}, h('summary', {}, t('advanced')), serverField(() => {}))),
       h('div', {},
         segmented<'de' | 'en'>(t('language'), [['de', 'Deutsch'], ['en', 'English']], prefs.lang, (v) => { prefs.lang = v; savePrefs(); document.documentElement.lang = v; renderer.invalidate(); paintRotate(); settings(); }),
-        segmented<'top' | 'first'>(t('view'), [['top', '2D'], ['first', '3D']], prefs.view, (v) => { prefs.view = v; savePrefs(); }),
-        segmented<'circle' | 'front'>(t('sight'), [['circle', t('sightCircle')], ['front', t('sightFront')]], prefs.sight, (v) => { prefs.sight = v; savePrefs(); }),
         segmented<'low' | 'medium' | 'high'>(t('quality'), [['low', t('low')], ['medium', t('medium')], ['high', t('high')]], prefs.quality, (v) => { prefs.quality = v; savePrefs(); renderer.resize(); renderer.invalidate(); }),
         segmented(t('shake'), [[true, t('on')], [false, t('off')]], prefs.shake, (v) => { prefs.shake = v; savePrefs(); }),
         // the app already fills the screen

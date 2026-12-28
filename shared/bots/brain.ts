@@ -5,6 +5,7 @@ import type { GameEvent, Player, TaskInst, Body, SabotageKind } from '../types';
 import { BUTTON, DOOR_ROOMS, FIX_STATIONS, ROOMS, STATIONS, VENTS, TILE, placeAt, roomAt, roomCenter, taskType, vent, type Station } from '../map';
 import { KILL_RANGE, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../constants';
 import type { Point } from '../nav';
+import { inCone, turnBetween } from '../sight';
 import { Memory, SKILLS, TRAITS, type Skill, type Trait } from './memory';
 import { Social } from './social';
 
@@ -40,6 +41,11 @@ export class Brain {
   private fixChoice: number | null = null;
   wantsButton = false;
   private huntFrom = 0;
+  // the flashlight of 3d matches
+  private heading: number | null = null;   // where the body is turned
+  private eyes: number | null = null;      // where the light points
+  private peek: { turn: number; until: number } | null = null;
+  private peekAt = 0;
 
   constructor(public game: Game, public id: number) {
     this.skill = SKILLS[game.settings.difficulty];
@@ -63,8 +69,58 @@ export class Brain {
     if (this.seeTimer <= 0) { this.seeTimer += 0.2; if (me.alive) this.perceive(0.2); }
     this.thinkTimer -= dt;
     if (this.thinkTimer <= 0) { this.thinkTimer += 0.25; this.think(); }
+    const x = me.x, y = me.y;
     this.act(dt);
+    if (g.flashlight) this.gaze(dt, me.x - x, me.y - y);
   }
+
+  // ---------------------------------------------------------------- flashlight
+
+  /** Where this bot's attention is while it stands or walks. */
+  private gazeTarget(): Point | null {
+    const g = this.game, goal = this.goal;
+    if (!goal) return null;
+    if (goal.g === 'follow') {
+      const t = g.player(goal.target);
+      return t && this.visible.includes(t) ? t : null;
+    }
+    if (goal.g === 'task' && goal.until) {
+      const t = this.me.tasks.find((q) => q.uid === goal.uid);
+      return t && !t.done ? g.stationFor(t) : null;
+    }
+    if (goal.g === 'fake' && goal.until) return goal.st;
+    if (goal.g === 'fix' && goal.until) return FIX_STATIONS.find((f) => f.id === goal.station) ?? null;
+    return null;
+  }
+
+  /**
+   * Walking bots look where they go, working ones at their console. Every few
+   * seconds they glance over a shoulder, like a person with a flashlight would.
+   */
+  private gaze(dt: number, mx: number, my: number) {
+    const me = this.me, now = this.game.time;
+    if (!me.alive || me.vent) { this.eyes = this.heading = null; return; }
+    if (mx || my) this.heading = Math.atan2(my, mx);
+    this.heading ??= me.aim;
+    const target = this.gazeTarget();
+    if (target && Math.hypot(target.x - me.x, target.y - me.y) > 4) this.heading = Math.atan2(target.y - me.y, target.x - me.x);
+    if (this.peek && now >= this.peek.until) this.peek = null;
+    if (!this.peek && now >= this.peekAt) {
+      let often = me.personality === 'nervous' ? 0.6 : me.personality === 'veteran' ? 0.75 : me.personality === 'quiet' ? 1.3 : 1;
+      // a killer on the prowl sweeps the light around all the time
+      if (this.isImp && me.killCd <= 0) often = 0.3;
+      if (this.peekAt) this.glance(this.rng.range(1.5, 3.1) * (this.rng.chance(0.5) ? 1 : -1), this.rng.range(0.35, 0.75));
+      this.peekAt = now + this.rng.range(2.5, 6) * often;
+    }
+    const want = this.heading + (this.peek?.turn ?? 0);
+    const from = this.eyes ?? me.aim;
+    const step = 11 * dt;
+    this.eyes = from + Math.max(-step, Math.min(step, turnBetween(from, want)));
+    me.aim = Math.atan2(Math.sin(this.eyes), Math.cos(this.eyes));
+    if (Math.abs(Math.cos(me.aim)) > 0.35) me.facing = Math.cos(me.aim) > 0 ? 1 : -1;
+  }
+
+  protected glance(turn: number, seconds: number) { this.peek = { turn, until: this.game.time + seconds }; }
 
   // ---------------------------------------------------------------- perception
 
@@ -290,16 +346,18 @@ export class Brain {
     const g = this.game, now = g.time;
     const dark = g.sabotage?.kind === 'lights';
     const reach = dark ? 130 : 345;
+    // by flashlight, somebody who is looking the other way is hardly a witness
+    const looking = (x: number, y: number, aim: number) => !g.flashlight || inCone(x, y, aim, t.x, t.y);
     let risk = 0;
     for (const p of g.players) {
       if (p.id === this.id || p.id === t.id || !p.alive || p.role === 'imp') continue;
       if (this.visible.includes(p)) {
         const d = Math.hypot(p.x - t.x, p.y - t.y);
-        if (d < reach && g.nav.los(p.x, p.y, t.x, t.y)) risk += 1;
-        else if (d < reach + 150) risk += dark ? 0.05 : 0.3;
+        if (d < reach && g.nav.los(p.x, p.y, t.x, t.y)) risk += looking(p.x, p.y, p.aim) ? 1 : 0.25;
+        else if (d < reach + 150) risk += dark || g.flashlight ? 0.05 : 0.3;
       } else {
         const seen = this.mem.lastSeen(p.id);
-        if (seen && now - seen.t1 < 3.5 && Math.hypot(seen.x - t.x, seen.y - t.y) < 300) risk += dark ? 0.1 : 0.4;
+        if (seen && now - seen.t1 < 3.5 && Math.hypot(seen.x - t.x, seen.y - t.y) < 300) risk += dark ? 0.1 : g.flashlight ? 0.2 : 0.4;
       }
     }
     return risk;
@@ -332,7 +390,8 @@ export class Brain {
     else if (!this.huntFrom) {
       // no two-second clockwork: wait a little, longer if a partner just struck
       const partnerStruck = g.bodies.some((q) => g.time - q.time < 10);
-      this.huntFrom = g.time + this.rng.range(1, 9) + (partnerStruck ? 10 : 0);
+      // finding anybody takes longer by flashlight, so no dawdling there
+      this.huntFrom = g.time + this.rng.range(1, g.flashlight ? 3 : 9) + (partnerStruck ? 10 : 0);
     }
     const justStruck = g.bodies.some((q) => g.time - q.time < 7);
     if (me.killCd <= 0 && g.time >= this.huntFrom && !justStruck) {
@@ -348,7 +407,11 @@ export class Brain {
       }
       if (best) {
         if (Math.hypot(best.x - me.x, best.y - me.y) <= KILL_RANGE && g.nav.los(me.x, me.y, best.x, best.y)) {
-          if (!this.killAt) this.killAt = g.time + this.reaction() * 0.6;
+          if (!this.killAt) {
+            this.killAt = g.time + this.reaction() * 0.6;
+            // by flashlight a careful killer checks behind first
+            if (g.flashlight && g.settings.difficulty !== 'easy') { this.glance(Math.PI, 0.3); this.killAt = Math.max(this.killAt, g.time + 0.5); }
+          }
           if (g.time >= this.killAt) { this.killAt = 0; g.action(this.id, { t: 'kill', target: best.id }); }
         } else this.killAt = 0;
         if (this.goal?.g !== 'follow' || this.goal.target !== best.id) this.goal = { g: 'follow', target: best.id, until: g.time + 6 };
@@ -360,7 +423,8 @@ export class Brain {
         const lead = g.living().filter((p) => p.role === 'crew').map((p) => this.mem.lastSeen(p.id)).filter((s) => s && s.withIds.size === 0 && g.time - s.t1 < 20);
         if (lead.length) { const s = this.rng.pick(lead)!; this.goal = { g: 'walk', x: s.x, y: s.y, why: 'seek' }; return; }
         const st = this.rng.pick(STATIONS.filter((q) => q.room !== 'atrium'));
-        this.goal = { g: 'fake', st, until: 0 };
+        // in the dark, standing around waiting finds nobody
+        this.goal = g.flashlight ? { g: 'walk', x: st.x, y: st.y, why: 'seek' } : { g: 'fake', st, until: 0 };
         return;
       }
     } else if (me.killCd < 6 && this.visible.length === 1 && this.visible[0].role === 'crew' && this.rng.chance(0.1)) {

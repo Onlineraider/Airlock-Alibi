@@ -3,7 +3,7 @@ import type { Action, Difficulty, GameEvent, Lang, Settings, View } from './type
 export interface LobbyPlayer { id: number; name: string; color: number; look?: number; isBot: boolean; connected: boolean; host: boolean; }
 export interface LobbyState { code: string; players: LobbyPlayer[]; settings: Settings; running: boolean; }
 /** One line of the public lobby list. */
-export interface LobbyListing { code: string; host: string; color: number; look?: number; lang: Lang; players: number; humans: number; max: number; running: boolean; mode?: 'classic' | 'hide'; }
+export interface LobbyListing { code: string; host: string; color: number; look?: number; lang: Lang; players: number; humans: number; max: number; running: boolean; mode?: 'classic' | 'hide'; view?: '2d' | '3d'; }
 
 export type ClientMsg =
   | { t: 'hello'; name: string; color: number; look?: number; lang: Lang; token?: string; create?: boolean; open?: boolean }

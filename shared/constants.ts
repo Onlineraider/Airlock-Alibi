@@ -58,6 +58,7 @@ export const PERSONALITIES: Personality[] = ['aggressive', 'quiet', 'logical', '
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'classic',
+  view: '2d',
   hideTime: 160,
   hideVents: 2,
   maxPlayers: 10,
@@ -89,6 +90,7 @@ export function sanitizeSettings(input: Partial<Settings> | null | undefined, ba
   };
   const int = (v: unknown, lo: number, hi: number, d: number) => Math.round(num(v, lo, hi, d));
   if (input.mode === 'classic' || input.mode === 'hide') s.mode = input.mode;
+  if (input.view === '2d' || input.view === '3d') s.view = input.view;
   s.hideTime = int(input.hideTime, 90, 300, s.hideTime);
   s.hideVents = int(input.hideVents, 0, 5, s.hideVents);
   s.maxPlayers = int(input.maxPlayers, 4, 12, s.maxPlayers);

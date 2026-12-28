@@ -11,8 +11,6 @@ export interface Prefs {
   quality: 'low' | 'medium' | 'high';
   shake: boolean;
   voices: boolean;
-  view: 'top' | 'first';            // how every match starts
-  sight: 'circle' | 'front';        // in 3D: a radar all around, or only what is ahead
   server: string;
   lanAddress: string;
   setup: Partial<Settings>;
@@ -32,8 +30,6 @@ const defaults: Prefs = {
   quality: coarse ? 'medium' : 'high',
   shake: !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches),
   voices: true,
-  view: 'top',
-  sight: 'circle',
   server: '',
   lanAddress: '',
   setup: {},

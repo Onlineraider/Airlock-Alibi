@@ -10,7 +10,10 @@ await build({
   entryPoints: { app: 'client/main.ts' },
   bundle: true,
   minify: true,
-  format: 'iife',
+  // the 3D view (three.js) becomes a file of its own, fetched only when it is used
+  format: 'esm',
+  splitting: true,
+  chunkNames: '[name]-[hash]',
   target: ['es2020', 'safari15'],
   outdir: 'dist',
   loader: { '.woff2': 'file', '.woff': 'empty' },
@@ -18,6 +21,15 @@ await build({
   legalComments: 'none',
   logLevel: 'warning',
 });
+
+// the licences of what is bundled travel with the website
+const read = (p) => readFileSync(join('node_modules', p), 'utf8').trim();
+writeFileSync('dist/licenses.txt', [
+  ['three.js (3D view)', read('three/LICENSE')],
+  ['qrcode-generator (invite codes), by Kazuhiko Arase', `The MIT License. Copyright (c) 2009 Kazuhiko Arase\n\n${read('three/LICENSE').replace(/^[\s\S]*?(?=Permission is hereby)/, '')}`],
+  ['Oxanium (font)', read('@fontsource/oxanium/LICENSE')],
+  ['Atkinson Hyperlegible (font)', read('@fontsource/atkinson-hyperlegible/LICENSE')],
+].map(([name, text]) => `${'='.repeat(70)}\n${name}\n${'='.repeat(70)}\n\n${text}\n`).join('\n'));
 
 const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 const files = walk('dist').map((f) => relative('dist', f).replaceAll('\\', '/')).filter((f) => f !== 'sw.js' && !f.endsWith('.map'));

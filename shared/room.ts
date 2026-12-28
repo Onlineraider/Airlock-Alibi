@@ -392,7 +392,7 @@ export class RoomCore {
     const listing: LobbyListing | null = this.settings.isPublic && host ? {
       code: this.code, host: host.name, color: host.color, look: host.look, lang: host.lang,
       players: this.seats.length, humans: this.seats.filter((s) => !s.isBot).length,
-      max: this.settings.maxPlayers, running: !!this.game, mode: this.settings.mode,
+      max: this.settings.maxPlayers, running: !!this.game, mode: this.settings.mode, view: this.settings.view,
     } : null;
     const next = listing ? JSON.stringify(listing) : '';
     const now = Date.now();

@@ -1,5 +1,6 @@
 // World renderer: space backdrop, cached station art, animated details,
 // characters, particles and line-of-sight lighting.
+import { CONE_HALF, CONE_NEAR } from '../../shared/sight';
 import type { View } from '../../shared/types';
 import { COLORS } from '../../shared/constants';
 import { BUTTON, CORRIDORS, DOORS, FIX_STATIONS, ROOMS, STATIONS, TILE, VENTS, WORLD_H, WORLD_W, roomName, vent } from '../../shared/map';
@@ -30,6 +31,8 @@ export interface Frame {
   dt: number;
   markers: Marker[];
   highlight: { x: number; y: number; r: number; color: string } | null;
+  /** By flashlight: the direction the cone points. Null or absent: all around. */
+  aim?: number | null;
   targetId: number | null;
   focus?: { x: number; y: number; zoom: number } | null;  // attract mode camera
   onStep?: (x: number, y: number, self: boolean) => void;
@@ -509,31 +512,46 @@ export class Renderer {
   private drawDarkness(f: Frame, zoom: number, sx: number, sy: number, lightsOut: boolean) {
     const d = this.dark.getContext('2d')!;
     const W = this.dark.width, H = this.dark.height;
+    const cone = f.aim ?? null;
     d.globalCompositeOperation = 'source-over';
     d.clearRect(0, 0, W, H);
-    d.fillStyle = lightsOut ? 'rgba(2,3,10,.96)' : 'rgba(4,7,18,.83)';
+    d.fillStyle = lightsOut ? 'rgba(2,3,10,.96)' : cone === null ? 'rgba(4,7,18,.83)' : 'rgba(3,5,14,.91)';
     d.fillRect(0, 0, W, H);
     const ox = f.selfX, oy = f.selfY;
     const R = this.vision;
     const toX = (x: number) => ((x - this.cam.x) * zoom + this.w / 2 + sx) / 2;
     const toY = (y: number) => ((y - this.cam.y) * zoom + this.h / 2 + sy) / 2;
-    d.globalCompositeOperation = 'destination-out';
-    const grad = d.createRadialGradient(toX(ox), toY(oy), 0, toX(ox), toY(oy), (R * zoom) / 2);
-    grad.addColorStop(0, 'rgba(0,0,0,1)');
-    grad.addColorStop(0.7, 'rgba(0,0,0,.97)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    d.fillStyle = grad;
-    d.beginPath();
     const rays = prefs.quality === 'low' ? 140 : 280;
     const closed = new Set<number>();
     for (const door of DOORS) if (f.view.closedDoors.includes(door.room)) for (const [x, y] of door.tiles) closed.add(y * GRID_W + x);
-    for (let i = 0; i <= rays; i++) {
-      const a = (i / rays) * Math.PI * 2;
-      const dist = castRay(ox, oy, Math.cos(a), Math.sin(a), R, closed);
-      const px = toX(ox + Math.cos(a) * dist), py = toY(oy + Math.sin(a) * dist);
-      if (i === 0) d.moveTo(px, py); else d.lineTo(px, py);
+
+    // one patch of light: the walls decide how far each ray reaches
+    const patch = (reach: number, from: number, sweep: number, strength: number) => {
+      const grad = d.createRadialGradient(toX(ox), toY(oy), 0, toX(ox), toY(oy), (reach * zoom) / 2);
+      grad.addColorStop(0, `rgba(0,0,0,${strength})`);
+      grad.addColorStop(0.7, `rgba(0,0,0,${strength * 0.97})`);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      d.fillStyle = grad;
+      d.beginPath();
+      const full = sweep >= Math.PI * 2;
+      const n = Math.max(24, Math.round((rays * sweep) / (Math.PI * 2)));
+      if (!full) d.moveTo(toX(ox), toY(oy));
+      for (let i = 0; i <= n; i++) {
+        const a = from + (i / n) * sweep;
+        const dist = castRay(ox, oy, Math.cos(a), Math.sin(a), reach, closed);
+        const px = toX(ox + Math.cos(a) * dist), py = toY(oy + Math.sin(a) * dist);
+        if (i === 0 && full) d.moveTo(px, py); else d.lineTo(px, py);
+      }
+      d.fill();
+    };
+
+    d.globalCompositeOperation = 'destination-out';
+    if (cone === null) patch(R, 0, Math.PI * 2, 1);
+    else {
+      // a soft edge out of three cones, plus a little light around your own feet
+      for (const [extra, strength] of [[0.1, 0.4], [0.02, 0.6], [-0.07, 1]]) patch(R, cone - CONE_HALF - extra, (CONE_HALF + extra) * 2, strength);
+      patch(CONE_NEAR * 1.5, 0, Math.PI * 2, 0.92);
     }
-    d.fill();
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.drawImage(this.dark, 0, 0, this.w, this.h);
   }

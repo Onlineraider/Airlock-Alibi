@@ -1,6 +1,7 @@
 // Authoritative match simulation. Runs in the browser (singleplayer) and in the
 // Durable Object (multiplayer). Every change goes through action() so humans and
 // bots are bound by exactly the same rules.
+import { CONE_HALF, CONE_SLACK, inCone } from './sight';
 import type { Action, Body, ChatMsg, GameEvent, HideView, Lang, MeetingState, Phase, Player, PlayerSpec, PlayerView, Role, SabotageKind, SabotageState, Settings, TaskInst, View } from './types';
 import * as C from './constants';
 import { Nav } from './nav';
@@ -38,6 +39,7 @@ export class Game {
   knownDead = new Set<number>();
   private listeners: Listener[] = [];
   private moveBudget = new Map<number, number>();
+  private looking = new Set<number>();   // humans whose client reports where they look
   private lastMove = new Map<number, number>();
   private lastChat = new Map<number, number>();
   posSeq = new Map<number, number>();
@@ -79,6 +81,7 @@ export class Game {
       y: spawnOrder[i % spawnOrder.length].y,
       moving: false,
       facing: 1,
+      aim: Math.atan2(BUTTON.y - spawnOrder[i % spawnOrder.length].y, BUTTON.x - spawnOrder[i % spawnOrder.length].x),
       alive: true,
       ejected: false,
       role: roles.get(s.id)!,
@@ -160,9 +163,14 @@ export class Game {
     return this.sabotage?.kind === 'lights' ? C.VISION_LIGHTS_OUT : C.VISION_CREW;
   }
 
+  /** The host chose 3d: the living see by flashlight. */
+  get flashlight(): boolean { return this.settings.view === '3d'; }
+
   canSeePoint(viewer: Player, x: number, y: number): boolean {
     if (!viewer.alive) return true;
     if ((viewer.x - x) ** 2 + (viewer.y - y) ** 2 > this.visionOf(viewer) ** 2) return false;
+    // inside a vent you can peek every way
+    if (this.flashlight && !viewer.vent && !inCone(viewer.x, viewer.y, viewer.aim, x, y, (viewer.role === 'imp' ? 1.4 : CONE_HALF) + (viewer.botControlled ? 0 : CONE_SLACK))) return false;
     return this.nav.los(viewer.x, viewer.y, x, y);
   }
 
@@ -203,7 +211,17 @@ export class Game {
       p.x += mx; p.y += my;
     }
     if (Math.abs(dx) > 0.5) p.facing = dx > 0 ? 1 : -1;
+    p.aim = Math.atan2(dy, dx);
     this.lastMove.set(p.id, this.time);
+  }
+
+  /** Where a player looks. Older clients never say, so they look where they walk. */
+  private look(p: Player, a: number | undefined): boolean {
+    if (typeof a !== 'number' || !Number.isFinite(a)) return false;
+    this.looking.add(p.id);
+    p.aim = Math.atan2(Math.sin(a), Math.cos(a));
+    if (this.flashlight && Math.abs(Math.cos(p.aim)) > 0.25) p.facing = Math.cos(p.aim) > 0 ? 1 : -1;
+    return true;
   }
 
   private humanMove(p: Player, x: number, y: number, seq: number): boolean {
@@ -223,7 +241,9 @@ export class Game {
     if (!ok) { this.bumpPos(p); return false; }
     this.moveBudget.set(p.id, budget - dist);
     p.x = x; p.y = y;
-    if (Math.abs(dx) > 1) p.facing = dx > 0 ? 1 : -1;
+    const aims = this.looking.has(p.id);
+    if (Math.abs(dx) > 1 && !(this.flashlight && aims)) p.facing = dx > 0 ? 1 : -1;
+    if (!aims && dist > 0.5) p.aim = Math.atan2(dy, dx);
     if (dist > 0.5) {
       this.lastMove.set(p.id, this.time);
       if (p.activeTask) { p.activeTask = null; p.scanning = 0; }
@@ -237,7 +257,8 @@ export class Game {
     const p = this.player(id);
     if (!p || p.left || !a || typeof a !== 'object') return false;
     switch (a.t) {
-      case 'move': return this.humanMove(p, a.x, a.y, a.seq ?? 0);
+      case 'move': this.look(p, a.a); return this.humanMove(p, a.x, a.y, a.seq ?? 0);
+      case 'aim': return this.look(p, a.a);
       case 'kill': return this.doKill(p, a.target);
       case 'report': return this.doReport(p, a.body);
       case 'meeting': return this.doEmergency(p);
@@ -492,7 +513,7 @@ export class Game {
     const living = this.living();
     living.forEach((p, i) => {
       const spot = SPAWNS[Math.round((i * 12) / living.length) % 12];
-      p.x = spot.x; p.y = spot.y; p.vent = null; p.activeTask = null; p.scanning = 0;
+      p.x = spot.x; p.y = spot.y; p.aim = Math.atan2(BUTTON.y - spot.y, BUTTON.x - spot.x); p.vent = null; p.activeTask = null; p.scanning = 0;
       this.bumpPos(p);
     });
     this.emit({ type: 'meeting', caller: caller.id, reason, bodyId: body?.id ?? null, bodyRoom: body?.room ?? null });
@@ -737,6 +758,7 @@ export class Game {
         y: visible ? Math.round(p.y) : 0,
         moving: visible && p.moving,
         facing: visible ? p.facing : 1,
+        aim: visible && this.flashlight ? Math.round(p.aim * 100) / 100 : undefined,
         scanning: visible && p.scanning > 0,
         imp: (seeAllRoles || this.hide || me.role === 'imp') && p.role === 'imp',
         inVent: p.id === me.id && !!p.vent,
@@ -753,6 +775,7 @@ export class Game {
     const commsDown = this.sabotage?.kind === 'comms';
     return {
       time: this.time,
+      flashlight: this.flashlight,
       hide: this.hide ? this.hideViewFor(me) : undefined,
       phase: this.phase,
       you: {

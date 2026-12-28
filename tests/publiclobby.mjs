@@ -49,6 +49,9 @@ host.send({ t: 'settings', settings: { isPublic: true } });
 await sleep(400);
 check(!!(await find(pub)), 'and back again');
 
+host.send({ t: 'settings', settings: { view: '3d' } });
+await sleep(400);
+check(guest.lobby?.settings.view === '3d' && (await find(pub))?.view === '3d', 'guests and the list see that the host chose 3D');
 host.send({ t: 'addBot', fill: true });
 await sleep(400);
 l = await find(pub);

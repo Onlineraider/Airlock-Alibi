@@ -32,7 +32,7 @@ function rr(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: num
   c.closePath();
 }
 
-function eyes(c: CanvasRenderingContext2D, mood: Mood, cx: number, cy: number, t: number, seed: number) {
+export function eyes(c: CanvasRenderingContext2D, mood: Mood, cx: number, cy: number, t: number, seed: number) {
   const blink = mood === 'idle' && ((t * 1000 + seed * 977) % (3100 + seed * 130)) < 120;
   const color = mood === 'angry' ? EYE.imp : mood === 'dead' ? '#8fa0b8' : EYE.default;
   c.fillStyle = color;

@@ -10,9 +10,12 @@ export type Phase = 'reveal' | 'play' | 'meetingIntro' | 'discuss' | 'vote' | 'r
 
 /** classic: sabotage and meetings. hide: one known seeker, everybody else hides. */
 export type GameMode = 'classic' | 'hide';
+/** 2d: seen from above, all-round sight. 3d: first person, and a flashlight cone in every view. */
+export type ViewMode = '2d' | '3d';
 
 export interface Settings {
   mode: GameMode;
+  view: ViewMode;           // the host's choice, see ViewMode
   hideTime: number;         // hide and seek: length of a round in seconds
   hideVents: number;        // hide and seek: times each hider may slip into a vent
   maxPlayers: number;       // lobby size, 4..12
@@ -66,6 +69,7 @@ export interface Player {
   y: number;
   moving: boolean;
   facing: 1 | -1;
+  aim: number;             // where they look, radians in map coordinates (0 = right, PI/2 = down)
   alive: boolean;
   ejected: boolean;
   role: Role;
@@ -113,7 +117,8 @@ export interface MeetingState {
 }
 
 export type Action =
-  | { t: 'move'; x: number; y: number; seq?: number }
+  | { t: 'move'; x: number; y: number; seq?: number; a?: number }
+  | { t: 'aim'; a: number }                 // turning on the spot (3d matches)
   | { t: 'kill'; target: number }
   | { t: 'report'; body: number }
   | { t: 'meeting' }
@@ -173,6 +178,7 @@ export interface PlayerView {
   y: number;
   moving: boolean;
   facing: 1 | -1;
+  aim?: number;            // 3d matches: where they look
   scanning: boolean;
   imp: boolean;            // only true if the viewer is allowed to know
   inVent: boolean;
@@ -180,6 +186,7 @@ export interface PlayerView {
 
 export interface View {
   time: number;
+  flashlight: boolean;     // the host chose 3d
   hide?: HideView;
   phase: Phase;
   you: {

@@ -21,6 +21,7 @@
     "@cloudflare/workers-types": "^5.20261217.1",
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
     "@fontsource/oxanium": "^5.3.1",
+    "@types/three": "^0.188.0",
     "esbuild": "^0.28.2",
     "playwright": "^1.63.0",
     "typescript": "^7.1.2",
@@ -31,6 +32,7 @@
     "node": ">=22.19"
   },
   "dependencies": {
-    "qrcode-generator": "^1.4.4"
+    "qrcode-generator": "^1.4.4",
+    "three": "^0.188.0"
   }
 }

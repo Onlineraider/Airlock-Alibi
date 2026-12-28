@@ -8,7 +8,7 @@ Ein Social-Deduction-Spiel im Browser: Eine Crew hält die Station Meridian am L
 
 Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingestellt.
 
-**Du hast schon eine ältere Version veröffentlicht?** Dann beides erneuern. Ein alter Server kennt keine Outfits und spielt statt Versteckspiel klassisch:
+**Du hast schon eine ältere Version veröffentlicht?** Dann beides erneuern. Ein alter Server kennt den 3D-Modus nicht (die Wahl bleibt ohne Wirkung), ältere Stände auch keine Outfits und kein Versteckspiel:
 1. Im Projektordner `npm install` und `npm run deploy:server`.
 2. Die neuen Website-Dateien auf den Webspace laden.
 
@@ -28,19 +28,26 @@ Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingeste
 
 Über „Deine Figur“ (Startbildschirm, Einzelspieler oder Lobby) wählst du Anzugfarbe, Muster, Kleidung, Kopfbedeckung und Extras; „Zufall“ würfelt ein Outfit. Andere Mitspieler sehen es, Bots tragen zufällige Sachen. Alle Teile sind selbst gezeichnet (`client/render/outfits.ts`). Neue Teile gehören ans Ende der Listen in `shared/looks.ts`, sonst verschieben sich gespeicherte Outfits.
 
-## Ich-Perspektive (3D)
+## 2D-Modus und 3D-Modus
 
-Du kannst die Station auch aus den Augen deiner Figur sehen. Unter **Einstellungen** legst du zwei Dinge fest:
+Wer die Runde erstellt, legt unter **Ansicht** fest, wie gespielt wird: im Einzelspieler beim Einrichten, online und im WLAN als Host in der Lobby. „Sofort spielen“ nimmt deine letzte Wahl aus dem Einzelspieler.
 
-- **Standard-Ansicht** (2D oder 3D): damit beginnt jede Runde. Während der Runde wechselst du mit dem **Augen-Knopf** oben rechts, der Taste **C** oder im Spielmenü; das gilt nur für diese Runde.
-- **Sichtfeld in 3D**: Bei **Kreis + Radar** (Voreinstellung) zeigt ein rundes Radar oben rechts alle Figuren in deiner Sichtweite, auch hinter dir: Punkte in Spielerfarbe, ein Kreuz für Gefundene, ein Pfeil am Rand für alles, was weiter weg ist. Der helle Keil ist das, was du gerade auf dem Bildschirm siehst. Bei **Nur vorn** gibt es stattdessen die kleine Stationskarte ohne Figuren. Das Radar lässt sich auch im Spielmenü an- und ausschalten.
-
-| | Umsehen | Laufen |
+| | 2D, Rundumsicht (Voreinstellung) | 3D, Lichtkegel |
 |---|---|---|
-| Handy/Tablet | rechts wischen | links Joystick |
-| PC | Maus (ins Bild klicken, **Esc** gibt den Zeiger frei), Pfeil links/rechts | W A S D, Pfeil hoch/runter |
+| Jede Runde beginnt | von oben | in der Ich-Perspektive |
+| Sichtfeld der Lebenden | rundum | nur ein Kegel in Blickrichtung (rund 100°), dazu wer direkt neben dir steht |
+| Radar in der Ich-Perspektive | alle Figuren in Sichtweite, auch hinter dir | nur, was in deinem Kegel liegt |
 
-Die Regeln sind in beiden Ansichten gleich: Figuren siehst du nur in deiner Sichtweite, bei Lichtausfall wird es dunkel, und das Radar zeigt nie mehr als die Ansicht von oben. Pfeile zeigen zum nächsten Auftrag. Die 3D-Ansicht braucht WebGL; ohne bleibt es bei der Ansicht von oben. Sie ist ohne Zusatzbibliothek gebaut (`client/render/fps.ts`), Figuren sind flach gezeichnet und drehen sich zu dir.
+Die Ansicht wechseln darf in beiden Modi jeder für sich, mit dem **Augen-Knopf** oben rechts, der Taste **C** oder im Spielmenü. Am Sichtfeld ändert das nichts: Im 3D-Modus siehst du auch von oben nur deinen Lichtkegel. Das prüft der Server, er schickt dir nur Figuren, die in deinem Kegel stehen. Geister sehen rundum, ebenso wer in einem Lüftungsschacht sitzt. Die Bots spielen nach denselben Regeln, schauen sich beim Laufen um und drehen sich an der Konsole zu ihrer Arbeit.
+
+| | Umsehen in der Ich-Perspektive | Lichtkegel von oben lenken (3D-Modus) |
+|---|---|---|
+| Handy/Tablet | rechts wischen | Laufrichtung, oder rechts den Daumen aufsetzen und ziehen |
+| PC | Maus (ins Bild klicken, **Esc** gibt den Zeiger frei), Pfeil links/rechts | Maus, ohne Mausbewegung die Laufrichtung |
+
+In Bot-Partien gewinnt die Crew im 3D-Modus zu zehnt und zu zwölft deutlich öfter als im 2D-Modus (rund 10 bis 20 Prozentpunkte). Wie es sich unter Menschen verhält, ist nicht erprobt.
+
+Die 3D-Grafik läuft mit [three.js](https://threejs.org) (WebGL 2): Schatten, Lampen und räumlich gebaute Figuren und Einrichtung (`client/render/three/`). Sie wird erst gestartet, wenn man sie benutzt. Ohne WebGL bleibt es bei der Ansicht von oben.
 
 ## Android-App
 
@@ -84,7 +91,7 @@ Der Schlüssel gehört **nicht** ins Repository. Bewahre Datei und Passwort gut 
 
 | Teil | Technik |
 |---|---|
-| Spiel | TypeScript, HTML5 Canvas 2D, WebGL für die Ich-Perspektive, DOM für die Menüs |
+| Spiel | TypeScript, HTML5 Canvas 2D, three.js (WebGL) für die Ich-Perspektive, DOM für die Menüs |
 | Ton | WebAudio; alles wird live erzeugt: 17 Musikstücke, eine Klangkulisse je Raum und für die Flure, Effekte |
 | Bauen | esbuild |
 | Mehrspieler | Cloudflare Worker mit einem Durable Object pro Lobby, WebSockets |
@@ -93,12 +100,12 @@ Der Schlüssel gehört **nicht** ins Repository. Bewahre Datei und Passwort gut 
 
 ## 2. Warum diese Wahl
 
-- **Kein Spiel-Framework:** Das Spiel braucht 2D-Grafik, Sichtfeld-Schatten und Berührungssteuerung. Das geht direkt mit Canvas und etwas eigenem WebGL, lädt schnell (wenige hundert KB) und hat keine Laufzeit-Abhängigkeiten.
+- **Kein Spiel-Framework:** 2D-Grafik, Sichtfeld-Schatten und Berührungssteuerung gehen direkt mit Canvas, das lädt schnell (wenige hundert KB). Nur die Ich-Perspektive nutzt die Grafikbibliothek three.js; sie ist eine eigene Datei von rund 650 KB.
 - **Ein gemeinsamer Spielkern:** `shared/` enthält Regeln und Bot-KI. Im Einzelspieler läuft er im Browser, im Mehrspieler unverändert auf dem Server. Bots verhalten sich deshalb in beiden Modi gleich.
 - **Durable Objects:** Sie brauchen keinen eigenen Server, halten den Spielstand im Arbeitsspeicher und sind im Free-Tarif nutzbar.
 - **Statisches Frontend:** `dist/` besteht nur aus Dateien und läuft auf jedem Webspace, auch ohne PHP oder Datenbank.
 
-Die Spieldateien enthalten keine fremden Grafiken oder Sounds. Die Schriften Oxanium und Atkinson Hyperlegible (SIL Open Font License) liegen lokal bei, es wird nichts von Google-Servern geladen.
+Die Spieldateien enthalten keine fremden Grafiken oder Sounds. Fremde Bestandteile sind three.js (MIT), qrcode-generator (MIT) und die Schriften Oxanium und Atkinson Hyperlegible (SIL Open Font License); alles liegt lokal bei, die Lizenztexte stehen in `dist/licenses.txt`.
 
 ## 3. Auf Lima-City (oder anderen Webspace) hochladen
 
@@ -107,7 +114,7 @@ Die Spieldateien enthalten keine fremden Grafiken oder Sounds. Die Schriften Oxa
 3. Mit einem FTP-Programm (z. B. FileZilla) den **Inhalt** von `dist/` in das Webverzeichnis kopieren. `index.html` muss direkt dort liegen, der Ordner `fonts/` daneben. Ein Unterordner wie `/spiel/` geht auch.
 4. Die Adresse im Browser öffnen.
 
-Nach einer neuen Version einfach alle Dateien erneut hochladen. Nach dem ersten Besuch funktioniert der Einzelspieler auch ohne Internet (nur über HTTPS).
+Nach einer neuen Version einfach alle Dateien erneut hochladen; einige Dateinamen ändern sich mit jedem Stand (z. B. `fps-….js`), die alten kannst du löschen. Nach dem ersten Besuch funktioniert der Einzelspieler auch ohne Internet (nur über HTTPS).
 
 ## 4. Mehrspieler-Server einrichten
 
@@ -214,6 +221,7 @@ Jeder Bot hat eine Persönlichkeit (z. B. ruhig, logisch, nervös, manipulativ),
 | F | Sabotage (Saboteur) |
 | Tab / M | Karte |
 | C | Ansicht wechseln (von oben / Ich-Perspektive) |
+| Maus | Lichtkegel lenken (3D-Modus) |
 | Escape | Menü (Lautstärke für Musik, Effekte und Raumklänge, Vollbild) |
 
 Alle Musikstücke und Raumklänge kannst du im Titelbild unter **Jukebox** anhören.
@@ -223,7 +231,7 @@ Im Schacht wählst du das Ziel über die Knöpfe unten. Wer ausgeschaltet wurde,
 ## 11. Steuerung auf Handy und Tablet
 
 - Am besten im **Querformat**. Im Hochformat erscheint ein Hinweis, den man übergehen kann.
-- Auf der linken Hälfte ziehen zum Laufen. In der Ich-Perspektive rechts wischen zum Umsehen.
+- Auf der linken Hälfte ziehen zum Laufen. In der Ich-Perspektive rechts wischen zum Umsehen; im 3D-Modus von oben rechts ziehen, um den Lichtkegel zu lenken.
 - Rechts die Knöpfe für Benutzen, Melden, Ausschalten, Schacht und Sabotage.
 - Alle Minispiele funktionieren mit dem Finger.
 
@@ -254,7 +262,7 @@ Grob geschätzt (nicht auf Cloudflare gemessen) reicht das bei 9 Menschen, die v
 
 **Was getestet wurde:** automatische Bot-Partien ohne Grafik (beide Modi), alle Minispiele per simulierter Eingabe, öffentliche Lobby-Liste, Pegel aller Musikstücke und Raumklänge (gerechnet, nicht angehört), Chromium in Desktop-, Handy- und Tabletgröße, Mehrspieler mit simulierten Spielern gegen den lokalen Cloudflare-Emulator (`wrangler dev`). Das WLAN-Spiel läuft als Test mit dem Java-Server der App auf einem PC und Chromium an Stelle der App.
 
-Die Ich-Perspektive wurde in Chromium mit Software-Grafik geprüft, also ohne Aussage darüber, wie flüssig sie auf deinem Handy läuft. Ruckelt sie, hilft **Einstellungen → Grafik → Niedrig**.
+Die Ich-Perspektive wurde in Chromium mit Software-Grafik geprüft, also ohne Aussage darüber, wie flüssig sie auf deinem Handy läuft. Der erste Start der 3D-Ansicht kann ein paar Sekunden dauern. Ruckelt sie, hilft **Einstellungen → Grafik → Niedrig**.
 
 **Nicht getestet:** die APK auf einem echten Android-Gerät oder Emulator, das Spielen über deinen echten Cloudflare-Server, eine Veröffentlichung auf Lima-City, Firefox, Safari, echte Handys und das Spiel mit echten Menschen. Spielbalance und Klang solltest du selbst beurteilen.
 

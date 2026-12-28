@@ -1,9 +1,13 @@
 // Headless matches with bots only: exercises the rules and the AI and reports
 // balance figures. Usage: node tools/test.mjs [matches]
+// SIGHT=3d plays the same matches by flashlight.
 import { Game } from '../shared/game';
 import { BotDirector } from '../shared/bots/director';
 import { DEFAULT_SETTINGS, PERSONALITIES, COLORS, sanitizeSettings } from '../shared/constants';
-import type { Difficulty, Lang, PlayerSpec } from '../shared/types';
+import { BUTTON } from '../shared/map';
+import type { Difficulty, Lang, PlayerSpec, ViewMode } from '../shared/types';
+
+const view: ViewMode = process.env.SIGHT === '3d' ? '3d' : '2d';
 
 export interface MatchResult {
   winner: string; why: string; seconds: number; meetings: number; kills: number; ejectImp: number; ejectCrew: number; skips: number;
@@ -11,7 +15,7 @@ export interface MatchResult {
 }
 
 export function playMatch(opts: { seed: number; players: number; impostors: number; difficulty: Difficulty; lang?: Lang; keepChat?: boolean }): MatchResult {
-  const settings = sanitizeSettings({ impostors: opts.impostors, difficulty: opts.difficulty }, DEFAULT_SETTINGS);
+  const settings = sanitizeSettings({ impostors: opts.impostors, difficulty: opts.difficulty, view }, DEFAULT_SETTINGS);
   const specs: PlayerSpec[] = Array.from({ length: opts.players }, (_, i) => ({
     id: i + 1, name: COLORS[i].en, color: i, isBot: true, personality: PERSONALITIES[(i + opts.seed) % PERSONALITIES.length],
   }));
@@ -57,7 +61,7 @@ export function playMatch(opts: { seed: number; players: number; impostors: numb
 
 /** Hide and seek with bots only: who wins, how long, how much gets caught. */
 function playHide(seed: number, players: number, difficulty: Difficulty) {
-  const settings = sanitizeSettings({ mode: 'hide', difficulty }, DEFAULT_SETTINGS);
+  const settings = sanitizeSettings({ mode: 'hide', difficulty, view }, DEFAULT_SETTINGS);
   const specs: PlayerSpec[] = Array.from({ length: players }, (_, i) => ({ id: i + 1, name: COLORS[i].en, color: i, isBot: true, personality: PERSONALITIES[(i + seed) % PERSONALITIES.length] }));
   const game = new Game({ settings, players: specs, lang: 'en', seed });
   const director = new BotDirector(game);
@@ -88,7 +92,36 @@ function playHide(seed: number, players: number, difficulty: Difficulty) {
   return r;
 }
 
+/** 2d shows everything around you, 3d only the cone of your flashlight. */
+function checkSight() {
+  const fails: string[] = [];
+  for (const mode of ['2d', '3d'] as ViewMode[]) {
+    const settings = sanitizeSettings({ view: mode, impostors: 1 }, DEFAULT_SETTINGS);
+    const specs: PlayerSpec[] = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, name: COLORS[i].en, color: i, isBot: false, personality: PERSONALITIES[i] }));
+    const game = new Game({ settings, players: specs, lang: 'en', seed: 7 });
+    while (game.phase !== 'play') game.step(0.05);
+    const [me, other] = game.players;
+    const expect = (label: string, dx: number, aim: number, seen: boolean) => {
+      me.x = BUTTON.x; me.y = BUTTON.y + 120; other.x = me.x + dx; other.y = me.y;
+      game.action(me.id, { t: 'aim', a: aim });
+      const got = game.viewFor(me.id).players.find((p) => p.id === other.id)!.visible;
+      if (got !== seen) fails.push(`${mode}: ${label}`);
+    };
+    const lit = mode === '3d';
+    expect('somebody ahead is seen', 200, 0, true);
+    expect('somebody behind', 200, Math.PI, !lit);
+    expect('somebody far to the side', 200, Math.PI / 2, !lit);
+    expect('somebody right behind you is noticed', 50, Math.PI, true);
+    if (game.viewFor(me.id).flashlight !== lit) fails.push(`${mode}: the view says which mode it is`);
+    me.alive = false;
+    expect('ghosts see all around', 200, Math.PI, true);
+  }
+  if (fails.length) throw new Error(`sight: ${fails.join(', ')}`);
+  console.log('sight: all around in 2d, a cone in 3d');
+}
+
 const n = Number(process.argv[2] ?? 30);
+if (process.argv[3] !== 'chat') checkSight();
 if (process.argv[3] === 'chat') {
   const r = playMatch({ seed: n, players: 8, impostors: 2, difficulty: 'hard', keepChat: true, lang: (process.argv[4] as Lang) ?? 'en' });
   console.log(r.chat.join('\n'));

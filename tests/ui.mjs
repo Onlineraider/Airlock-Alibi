@@ -1,5 +1,5 @@
 // Every menu at the sizes people play on, in the browser and as the app, and the
-// controls of the first-person view.
+// controls of 2d and 3d matches.
 // Run after `npm run build`: node tests/ui.mjs [folder for screenshots]
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -112,9 +112,11 @@ for (const size of SIZES) {
   await context.close();
 }
 
-// ------------------------------------------------------------ first person
+// ------------------------------------------------------------ 2d and 3d matches
+// The host picks: 2d starts from above with sight all around, 3d starts in first
+// person and lights only a cone, in either view.
 for (const size of SIZES) {
-  console.log(`first person ${size.name}`);
+  console.log(`2d and 3d ${size.name}`);
   const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, hasTouch: size.touch });
   const page = await context.newPage();
   const errors = [];
@@ -122,22 +124,46 @@ for (const size of SIZES) {
   await page.addInitScript(() => {
     // test browsers capture the pointer erratically: check dragging without it, and the captured mouse below
     Element.prototype.requestPointerLock = () => Promise.reject(new Error('off in tests'));
-    if (!localStorage.getItem('airlock-alibi:prefs')) localStorage.setItem('airlock-alibi:prefs', JSON.stringify({ lang: 'de', name: 'Test', music: 0, sfx: 0, ambience: 0, shake: false, server: '127.0.0.1:9' }));
+    // low quality: these browsers draw 3D without a graphics card
+    if (!localStorage.getItem('airlock-alibi:prefs')) localStorage.setItem('airlock-alibi:prefs', JSON.stringify({ lang: 'de', name: 'Test', music: 0, sfx: 0, ambience: 0, shake: false, quality: 'low', server: '127.0.0.1:9' }));
   });
   await page.goto(URL_);
   const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
-  const view = () => page.evaluate(() => JSON.parse(localStorage.getItem('airlock-alibi:prefs')).view);
+  const view = () => page.evaluate(() => JSON.parse(localStorage.getItem('airlock-alibi:prefs')).setup?.view);
   const looking = () => page.evaluate(() => document.querySelector('.view3d.marks').dataset.look.split(' ').map(Number));
   const shown = () => page.evaluate(() => [...document.querySelectorAll('.view3d')].filter((c) => getComputedStyle(c).display !== 'none').length);
+  const map = () => page.evaluate(() => document.querySelector('.view3d.marks').dataset.map);
+  // the 3D view is fetched and built the first time, which takes a moment
+  const up = () => page.waitForFunction(() => document.querySelector('.view3d.marks')?.dataset.map, null, { timeout: 60000 });
+  const quit = async () => {
+    await click('Menü');
+    await click('Zum Hauptmenü');
+    await page.locator('.title-screen').waitFor({ timeout: 10000 });
+  };
+  const start = async () => {
+    await click('Sofort spielen');
+    await page.locator('.hud.playing').waitFor({ timeout: 30000 });
+  };
 
-  await click('Einstellungen');
-  await page.getByRole('radio', { name: '3D', exact: true }).click();
-  check((await view()) === 'first', `${size.name}: the setting is saved`);
-  await click('Zurück');
-  await click('Sofort spielen');
-  await page.locator('.hud.playing').waitFor({ timeout: 20000 });
+  // a 2d match
+  await start();
   await page.waitForTimeout(600);
-  check((await shown()) === 2, `${size.name}: the 3D view is up`);
+  check((await shown()) === 0, `${size.name}: a 2d match starts from above`);
+  await click('Ansicht wechseln');
+  await up();
+  check((await shown()) === 2 && (await map()) === 'circle', `${size.name}: 3D in a 2d match has sight all around`);
+  await quit();
+
+  // a 3d match, picked while setting one up
+  await click('Einzelspieler');
+  await page.getByRole('radio', { name: '3D, Lichtkegel', exact: true }).click();
+  check((await view()) === '3d', `${size.name}: the choice is remembered`);
+  await click('Zurück');
+  await start();
+  await up();
+  await page.waitForTimeout(600);
+  check((await shown()) === 2, `${size.name}: a 3d match starts in first person`);
+  check((await map()) === 'cone', `${size.name}: the radar shows the cone only`);
   const before = await looking();
   if (size.touch) {
     const cdp = await context.newCDPSession(page);
@@ -149,7 +175,7 @@ for (const size of SIZES) {
     await touch('touchStart', [[100, 260, 1], [500, y, 2]]);
     for (let i = 1; i <= 8; i++) await touch('touchMove', [[100, 260, 1], [500 + i * 20, y - i * 5, 2]]);
     check((await page.locator('.joy.live').count()) === 1, `${size.name}: the joystick is held while looking`);
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(300);
     await touch('touchEnd', []);
   } else {
     await page.mouse.move(700, 360);
@@ -157,61 +183,60 @@ for (const size of SIZES) {
     await page.mouse.move(860, 320, { steps: 8 });
     await page.mouse.up();
   }
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(400);
   const after = await looking();
   check(after[0] - before[0] > 0.4 && after[1] > before[1], `${size.name}: dragging turns the head (${before} -> ${after})`);
   if (!size.touch) {
     // a captured mouse looks around without a button, and one wild jump is ignored
-    const start = await looking();
+    const from = await looking();
     await page.evaluate(() => {
       Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => document.getElementById('world') });
       for (const movementX of [60, 4000, 60]) document.dispatchEvent(new MouseEvent('mousemove', { movementX }));
     });
-    await page.waitForTimeout(200);
-    const turned = (await looking())[0] - start[0];
+    await page.waitForTimeout(400);
+    const turned = (await looking())[0] - from[0];
     await page.evaluate(() => { delete document.pointerLockElement; });
     check(turned > 0.3 && turned < 0.5, `${size.name}: the captured mouse turns, without jumps (${turned.toFixed(2)})`);
   }
   const held = (await looking())[0];
   await page.keyboard.down('ArrowLeft');
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(700);
   await page.keyboard.up('ArrowLeft');
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(300);
   check((await looking())[0] < held - 0.3, `${size.name}: the arrow keys turn`);
 
-  const map = () => page.evaluate(() => document.querySelector('.view3d.marks').dataset.map);
-  check((await map()) === 'circle', `${size.name}: the radar is on to begin with`);
   await click('Menü');
   const over = await page.evaluate(() => [...document.querySelectorAll('.game-menu')].some((e) => e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().bottom > innerHeight));
   check(!over, `${size.name}: the match menu fits in 3D`);
-  await click('Radar aus');
-  await page.waitForTimeout(200);
-  check((await map()) === 'front', `${size.name}: the radar can be switched off in the match`);
-  await click('Menü');
-  await click('Radar an');
-  await click('Ansicht wechseln');
-  check((await shown()) === 0 && (await view()) === 'first', `${size.name}: the button switches this match only`);
-  await page.keyboard.press('KeyC');
-  await page.waitForTimeout(200);
-  check((await shown()) === 2, `${size.name}: C switches back`);
-  await click('Menü');
+  if (shots) await page.screenshot({ path: `${shots}/${size.name}-3d-menu.png` });
   await click('Von oben (2D)');
   check((await shown()) === 0 && (await page.locator('.game-menu').count()) === 0, `${size.name}: the menu switches the view and closes`);
-  await click('Menü');
-  await click('Ich-Perspektive (3D)');
+  // from above the flashlight stays: point it with the mouse or the second thumb
+  if (size.touch) {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y, id]) => ({ x, y, id })) });
+    const x = size.width * 0.7, y = size.height / 2;
+    await touch('touchStart', [[x, y, 1]]);
+    await touch('touchMove', [[x - 45, y + 10, 1]]);
+    await page.waitForTimeout(500);
+    check((await page.locator('.joy.aim.live').count()) === 1, `${size.name}: the second thumb points the flashlight`);
+    if (shots) await page.screenshot({ path: `${shots}/${size.name}-flashlight.png` });
+    await touch('touchEnd', []);
+    check((await page.locator('.joy.aim.live').count()) === 0, `${size.name}: the aiming ring goes away`);
+  } else {
+    await page.mouse.move(size.width / 2 - 250, size.height / 2 + 40, { steps: 4 });
+    await page.waitForTimeout(500);
+    if (shots) await page.screenshot({ path: `${shots}/${size.name}-flashlight.png` });
+  }
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(600);
+  check((await shown()) === 2, `${size.name}: C switches back`);
+  // the light points where it was aimed from above (to the left)
+  check(Math.abs(Math.abs((await looking())[0]) - Math.PI / 2) < 0.6, `${size.name}: both views share the direction (${await looking()})`);
   if (shots) await page.screenshot({ path: `${shots}/${size.name}-first-person.png` });
-  await click('Menü');
-  await click('Zum Hauptmenü');
-  await page.locator('.title-screen').waitFor({ timeout: 5000 });
+  await quit();
   await page.waitForTimeout(1200);
   check((await shown()) === 0, `${size.name}: the menus show the station from above`);
-  // a switched view does not change how the next match starts
-  await click('Sofort spielen');
-  await page.locator('.hud.playing').waitFor({ timeout: 20000 });
-  check((await shown()) === 2, `${size.name}: the next match starts in the default view`);
-  await click('Menü');
-  await click('Zum Hauptmenü');
-  await page.locator('.title-screen').waitFor({ timeout: 5000 });
   check(errors.length === 0, `${size.name}: no page errors ${errors.join('; ')}`);
   await context.close();
 }

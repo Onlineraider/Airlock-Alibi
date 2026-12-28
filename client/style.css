@@ -246,6 +246,9 @@ input[type=text].code { flex: 1; min-width: 0; text-align: center; letter-spacin
 .joy.live { border-color: var(--cyan); }
 .touch.in-match .joy { display: block; }
 .touch.in-match .joy:not(.live) { opacity: .6; }
+/* the second thumb points the flashlight; it only shows while in use */
+.joy.aim.live { border-color: #ffd98a; }
+.touch.in-match .joy.aim:not(.live) { display: none; }
 
 /* ---------- overlays ---------- */
 .overlays > * { z-index: 3; }
