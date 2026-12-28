@@ -133,16 +133,20 @@ for (const size of SIZES) {
   const looking = () => page.evaluate(() => document.querySelector('.view3d.marks').dataset.look.split(' ').map(Number));
   const shown = () => page.evaluate(() => [...document.querySelectorAll('.view3d')].filter((c) => getComputedStyle(c).display !== 'none').length);
   const map = () => page.evaluate(() => document.querySelector('.view3d.marks').dataset.map);
-  // the 3D view is fetched and built the first time, which takes a moment
-  const up = () => page.waitForFunction(() => document.querySelector('.view3d.marks')?.dataset.map, null, { timeout: 60000 });
+  // Without a graphics card 3D draws a few frames a second, and the game advances
+  // by at most a twentieth of a second per frame: wait for results, not for clocks.
+  const SLOW = 180000;
+  const up = () => page.waitForFunction(() => document.querySelector('.view3d.marks')?.dataset.map, null, { timeout: SLOW });
+  const becomes = (test, arg) => page.waitForFunction(test, arg, { timeout: 60000 }).then(() => true, () => false);
+  const yawBelow = (limit) => becomes((v) => Number(document.querySelector('.view3d.marks').dataset.look.split(' ')[0]) < v, limit);
   const quit = async () => {
     await click('Menü');
     await click('Zum Hauptmenü');
-    await page.locator('.title-screen').waitFor({ timeout: 10000 });
+    await page.locator('.title-screen').waitFor({ timeout: SLOW });
   };
   const start = async () => {
     await click('Sofort spielen');
-    await page.locator('.hud.playing').waitFor({ timeout: 30000 });
+    await page.locator('.hud.playing').waitFor({ timeout: SLOW });
   };
 
   // a 2d match
@@ -183,7 +187,7 @@ for (const size of SIZES) {
     await page.mouse.move(860, 320, { steps: 8 });
     await page.mouse.up();
   }
-  await page.waitForTimeout(400);
+  await becomes((v) => Number(document.querySelector('.view3d.marks').dataset.look.split(' ')[0]) - v > 0.4, before[0]);
   const after = await looking();
   check(after[0] - before[0] > 0.4 && after[1] > before[1], `${size.name}: dragging turns the head (${before} -> ${after})`);
   if (!size.touch) {
@@ -193,17 +197,16 @@ for (const size of SIZES) {
       Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => document.getElementById('world') });
       for (const movementX of [60, 4000, 60]) document.dispatchEvent(new MouseEvent('mousemove', { movementX }));
     });
-    await page.waitForTimeout(400);
+    await becomes((v) => Number(document.querySelector('.view3d.marks').dataset.look.split(' ')[0]) - v > 0.3, from[0]);
     const turned = (await looking())[0] - from[0];
     await page.evaluate(() => { delete document.pointerLockElement; });
     check(turned > 0.3 && turned < 0.5, `${size.name}: the captured mouse turns, without jumps (${turned.toFixed(2)})`);
   }
   const held = (await looking())[0];
   await page.keyboard.down('ArrowLeft');
-  await page.waitForTimeout(700);
+  const turns = await yawBelow(held - 0.3);
   await page.keyboard.up('ArrowLeft');
-  await page.waitForTimeout(300);
-  check((await looking())[0] < held - 0.3, `${size.name}: the arrow keys turn`);
+  check(turns, `${size.name}: the arrow keys turn`);
 
   await click('Menü');
   const over = await page.evaluate(() => [...document.querySelectorAll('.game-menu')].some((e) => e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().bottom > innerHeight));
@@ -218,21 +221,20 @@ for (const size of SIZES) {
     const x = size.width * 0.7, y = size.height / 2;
     await touch('touchStart', [[x, y, 1]]);
     await touch('touchMove', [[x - 45, y + 10, 1]]);
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1500);
     check((await page.locator('.joy.aim.live').count()) === 1, `${size.name}: the second thumb points the flashlight`);
     if (shots) await page.screenshot({ path: `${shots}/${size.name}-flashlight.png` });
     await touch('touchEnd', []);
     check((await page.locator('.joy.aim.live').count()) === 0, `${size.name}: the aiming ring goes away`);
   } else {
     await page.mouse.move(size.width / 2 - 250, size.height / 2 + 40, { steps: 4 });
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1500);
     if (shots) await page.screenshot({ path: `${shots}/${size.name}-flashlight.png` });
   }
   await page.keyboard.press('KeyC');
-  await page.waitForTimeout(600);
   check((await shown()) === 2, `${size.name}: C switches back`);
   // the light points where it was aimed from above (to the left)
-  check(Math.abs(Math.abs((await looking())[0]) - Math.PI / 2) < 0.6, `${size.name}: both views share the direction (${await looking()})`);
+  check(await becomes(() => Math.abs(Math.abs(Number(document.querySelector('.view3d.marks').dataset.look.split(' ')[0])) - Math.PI / 2) < 0.6), `${size.name}: both views share the direction (${await looking()})`);
   if (shots) await page.screenshot({ path: `${shots}/${size.name}-first-person.png` });
   await quit();
   await page.waitForTimeout(1200);
