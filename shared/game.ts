@@ -315,7 +315,9 @@ export class Game {
     const t = this.player(targetId);
     if (this.phase !== 'play' || !p.alive || !hasZap(p) || p.vent || p.killCd > 0 || invisible(p)) return false;
     if (!t || t === p || !t.alive || (p.role === 'imp' && t.role === 'imp') || t.vent || invisible(t) || this.held(p)) return false;
-    if (Math.hypot(t.x - p.x, t.y - p.y) > C.KILL_RANGES[this.settings.killDistance] + 8 || !this.nav.los(p.x, p.y, t.x, t.y)) return false;
+    // A person aims at where the other was a moment ago, and both may be running: allow for that.
+    const slack = p.botControlled ? 8 : 40;
+    if (Math.hypot(t.x - p.x, t.y - p.y) > C.KILL_RANGES[this.settings.killDistance] + slack || !this.nav.los(p.x, p.y, t.x, t.y)) return false;
     const cooldown = this.hide ? this.catchPause : this.settings.killCooldown;
     if (protectedNow(t)) {
       p.killCd = cooldown / 2;

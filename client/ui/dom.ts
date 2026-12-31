@@ -28,6 +28,21 @@ export function button(label: string | Node, onClick: () => void, cls = 'key', p
   }, label);
 }
 
+/**
+ * A button for use while walking. Browsers send no click for a second finger
+ * (the first one holds the joystick), so this reacts the moment it is touched.
+ */
+export function quickButton(run: () => void, cls: string, label: string, ...children: Node[]) {
+  const fire = () => { audio.unlock(); audio.click(); run(); };
+  return h('button', {
+    class: cls, type: 'button', 'aria-label': label,
+    onpointerdown: (e: PointerEvent) => { if (e.button === 0) { e.preventDefault(); fire(); } },
+    ontouchend: (e: Event) => e.preventDefault(),            // no late click on whatever the tap opened
+    onclick: (e: MouseEvent) => { if (e.detail === 0) fire(); },   // keyboard and screen readers
+    onpointerenter: (e: PointerEvent) => { if (e.pointerType === 'mouse') audio.hover(); },
+  }, ...children);
+}
+
 export function portrait(color: number, size = 52, mood: Mood = 'idle', dead = false, look = 0): HTMLCanvasElement {
   const cv = h('canvas', { class: 'face' });
   cv.dataset.size = String(size);

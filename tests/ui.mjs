@@ -95,6 +95,23 @@ for (const size of SIZES) {
   // the match menu: once an invisible button lay over the whole screen
   await click(t.quick);
   await page.locator('.hud.playing').waitFor({ timeout: 20000 });
+  if (size.touch) {
+    // browsers send no click for a second finger: the buttons must work while the joystick is held
+    await page.waitForTimeout(800);
+    const cdp = await context.newCDPSession(page);
+    const fingers = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const stick = { x: size.width * 0.15, y: size.height * 0.7, id: 1 };
+    const map = await page.locator('.hud .key.tool').nth(1).boundingBox();
+    await fingers('touchStart', [stick]);
+    await fingers('touchMove', [{ ...stick, x: stick.x + 40 }]);
+    await fingers('touchStart', [{ ...stick, x: stick.x + 40 }, { x: map.x + map.width / 2, y: map.y + map.height / 2, id: 2 }]);
+    await page.waitForTimeout(80);
+    await fingers('touchMove', [{ ...stick, x: stick.x + 41 }]);
+    check(await page.locator('.map-frame').waitFor({ timeout: 3000 }).then(() => true, () => false), `${size.name}: a second finger presses buttons while walking`);
+    await fingers('touchEnd', []);
+    await page.keyboard.press('Tab');
+    await page.locator('.map-frame').waitFor({ state: 'detached', timeout: 3000 });
+  }
   await click(t.menu);
   await look('match-menu', '.game-menu');
   const fits = await page.evaluate(() => { const p = document.querySelector('.game-menu'); return p.scrollHeight <= p.clientHeight + 1; });

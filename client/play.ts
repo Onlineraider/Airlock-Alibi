@@ -17,7 +17,7 @@ import { openMinigame, type OpenGame } from './minigames';
 import { MeetingUI } from './ui/meeting';
 import { MapView } from './ui/mapview';
 import { deathCine, ejectCine, endCine, meetingCine, revealCine, type Cine } from './ui/cinematics';
-import { button, h, portrait, toast } from './ui/dom';
+import { button, h, portrait, quickButton, toast } from './ui/dom';
 import { RoleHud, disguisePicker, lang } from './ui/roles';
 
 interface Action { el: HTMLButtonElement; label: HTMLElement; icon: HTMLElement; cd: HTMLElement; }
@@ -139,8 +139,7 @@ export class Play {
       const ic = h('span', { class: 'ic', html: icon(key) });
       const lb = h('span', { class: 'lb' }, label);
       const cd = h('span', { class: 'cd' });
-      const el = button(h('span', {}), run, `act ${key}`, { 'aria-label': label });
-      el.replaceChildren(ic, lb, cd, h('kbd', {}, hot));
+      const el = quickButton(run, `act ${key}`, label, ic, lb, cd, h('kbd', {}, hot));
       this.actions[key] = { el, label: lb, icon: ic, cd };
       return el;
     };
@@ -152,7 +151,7 @@ export class Play {
       action('kill', t('kill'), 'Q', () => this.doKill()),
       action('use', t('use'), 'E', () => this.doUse()));
 
-    const tool = (name: string, label: string, run: () => void) => button(h('span', { html: icon(name) }), run, 'key tool', { 'aria-label': label });
+    const tool = (name: string, label: string, run: () => void) => quickButton(run, 'key tool', label, h('span', { html: icon(name) }));
     this.progressEl = h('div', { class: 'progress' }, this.taskBarLabel, h('div', { class: 'track' }, this.taskBar));
     this.el = h('div', { class: 'hud' },
       this.dangerEl, this.blindfold, hideTop(),
