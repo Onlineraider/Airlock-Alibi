@@ -24,6 +24,7 @@ import { button, h, portrait, segmented, stepper, toast } from './ui/dom';
 import { TEAM_KEY, openRules, roleName, rolePresetField, rulesSummary } from './ui/rules';
 import { ROLES, type RoleId, type Team } from '../shared/roles';
 import { nativeApp, startHosting, stopHosting, type LanInfo } from './lanhost';
+import { check as checkForUpdate, startUpdater, updateNotice, versionButton } from './update';
 
 declare global {
   interface Window { AIRLOCK_CONFIG?: { server?: string; site?: string; lan?: boolean }; __airlock?: unknown; __back?: () => boolean; }
@@ -193,11 +194,13 @@ function title() {
         button(t('jukebox'), () => jukebox(), 'key small'),
         button(t('credits'), () => info('credits', 'creditsBody'), 'key small')));
     screen.replaceChildren(
-      h('div', { class: 'brand' }, h('h1', {}, h('span', {}, 'Space'), h('span', {}, 'Intrigues')), h('p', {}, t('tagline')), hero,
-        button(t('character'), () => wardrobe(() => {
-          looks[0] = prefs.look;
-          (hero.firstElementChild as HTMLCanvasElement).dataset.color = String(prefs.color);
-        }), 'key small dress')),
+      h('div', { class: 'brand' }, h('h1', {}, h('span', {}, 'Space'), h('span', {}, 'Intrigues')), h('p', {}, t('tagline')), updateNotice(), hero,
+        h('div', { class: 'brand-foot' },
+          button(t('character'), () => wardrobe(() => {
+            looks[0] = prefs.look;
+            (hero.firstElementChild as HTMLCanvasElement).dataset.color = String(prefs.color);
+          }), 'key small dress'),
+          versionButton())),
       menu);
     const faces = [...hero.querySelectorAll('canvas')];
     const moods = ['idle', 'sus', 'idle', 'happy'] as const;
@@ -633,7 +636,10 @@ function connect(code: string, create: boolean, open = false) {
     transition(() => { leaveMatch(); multiplayer(t(`err_${c}` as Key)); });
   };
   const session: NetSession = new NetSession(serverAddress(), code, { name: myName(), color: prefs.color, look: prefs.look, lang: prefs.lang }, {
-    error: fail,
+    error: (code) => {
+      if (code === 'outdated') void checkForUpdate();
+      fail(code);
+    },
     status: (re) => (banner.hidden = !re),
     lobby: (s) => {
       // keep the room in the address bar so a reload finds the way back
@@ -777,3 +783,9 @@ if (joinCode.length === 5) {
 requestAnimationFrame(frame);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') void navigator.serviceWorker.register('sw.js').catch(() => {});
+
+let touched = false;
+for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => { touched = true; }, { once: true, capture: true });
+startUpdater(() => !touched && !play && !net);
+// tell the app that these files start properly, or it goes back to its own
+requestAnimationFrame(() => requestAnimationFrame(() => nativeApp()?.booted?.()));

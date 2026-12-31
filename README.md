@@ -15,6 +15,8 @@ Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingeste
 2. Die neuen Website-Dateien auf den Webspace laden.
 3. Die neue APK installieren.
 
+Seit es den Updater gibt, holen sich Webseite und App neue Spielversionen selbst, siehe [Updates](#updates). Server und Webspace erneuerst weiterhin du.
+
 ## Spielmodi
 
 Bis zu **15 Figuren** in 15 Farben spielen in einer Runde, mit bis zu 3 Saboteuren.
@@ -124,11 +126,21 @@ Das Handy des Hosts ist dabei der Server. **Die App muss im Vordergrund bleiben*
 
 **Einladungen aus der App zur Website:** Trag deine Adresse in `public/config.js` bei `site` ein. Sonst verschickt **Einladen** bei Online-Lobbys nur den Raumcode.
 
+## Updates
+
+Auf dem Startbildschirm steht unten die **Versionsnummer**. Ein Tipp darauf sucht nach Updates.
+
+**Webseite.** Sie vergleicht sich beim Start mit der `version.json` auf ihrem Webspace. Liegt dort eine neuere Version, lädt sie sich selbst neu oder zeigt den Knopf **Auf 1.1.N aktualisieren**. Alte Dateien aus dem Zwischenspeicher des Browsers werden dabei umgangen. Neue Versionen auf den Webspace bringen kann die Webseite nicht selbst: Dafür lädst du weiterhin die Dateien hoch. Ist GitHub schon weiter als dein Webspace, sagt sie dir das beim Tipp auf die Versionsnummer.
+
+**Android-App.** Sie fragt bei GitHub nach dem neuesten Release. Beim Tipp auf den Knopf lädt sie `airlock-alibi-web.zip` und startet damit neu, **ohne eine neue APK zu installieren**. Startet die neue Version nicht richtig, nimmt die App beim nächsten Öffnen wieder die mitgelieferte. Nur wenn sich am Android-Teil selbst etwas Nötiges geändert hat, erscheint **Neue App herunterladen**.
+
+Die App führt dabei Code aus den Releases dieses Repositorys aus, geladen über HTTPS, ohne eigene Signaturprüfung. Wer Releases veröffentlichen darf, bestimmt also, was in der App läuft. Wer das Projekt unter eigenem Namen veröffentlicht, muss die GitHub-Adressen in `client/update.ts` und `Updater.java` ändern.
+
 ## Bauen mit GitHub Actions
 
 `.github/workflows/build.yml` läuft bei jedem Push auf `main`: Tests, Website, APK und am Ende ein neues Release. Bei Pull Requests wird nur getestet und gebaut. Unter **Actions → Build → Run workflow** lässt er sich auch von Hand starten.
 
-**Einmal einrichten: fester Signaturschlüssel.** Ohne ihn bekommt jede APK eine neue Wegwerf-Signatur, und du müsstest die alte App vor jedem Update deinstallieren (Einstellungen und Name gehen dabei verloren). Schlüssel erzeugen, falls du noch keinen hast:
+**Einmal einrichten: fester Signaturschlüssel.** Ohne ihn bekommt jede APK eine neue Wegwerf-Signatur, und du müsstest die alte App deinstallieren, wann immer du eine neue APK installierst (Einstellungen und Name gehen dabei verloren). Spielupdates brauchen keine neue APK, siehe [Updates](#updates). Schlüssel erzeugen, falls du noch keinen hast:
 
 ```bash
 keytool -genkeypair -keystore airlock.keystore -alias airlock -keyalg RSA -keysize 2048 -validity 10000

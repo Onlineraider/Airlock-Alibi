@@ -3,6 +3,7 @@ package app.airlockalibi;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -23,6 +24,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -38,6 +40,8 @@ public class MainActivity extends Activity {
     private LanServer server;
     private int port;
     private boolean hosting;
+    private Updater updater;
+    private volatile boolean updating;
 
     /** Keeps the hosted match running, even when the screen is not being redrawn. */
     private final Runnable tick = new Runnable() {
@@ -57,8 +61,13 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(Color.rgb(11, 16, 32));
         setContentView(web);
 
+        updater = new Updater(new File(getFilesDir(), "update"), versionNumber());
+        updater.launch();
+
         server = new LanServer(new LanServer.Files() {
             public byte[] read(String path) throws IOException {
+                // a fetched update replaces the files that came with the app
+                if (updater.active()) return updater.read(path);
                 InputStream in;
                 try {
                     in = getAssets().open("web/" + path);
@@ -124,6 +133,16 @@ public class MainActivity extends Activity {
         web.loadUrl("http://127.0.0.1:" + port + "/index.html");
     }
 
+    /** The N of version 1.1.N that this APK was built as. */
+    @SuppressWarnings("deprecation")
+    private int versionNumber() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
     /**
      * Draws beside the front camera too. By default Android leaves a black bar there
      * in landscape. The page keeps its controls clear with safe-area-inset.
@@ -173,6 +192,39 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void lobbies(String json) { server.setLobbies(json); }
+
+        /** Fetches the game files of release 1.1.number and starts them. */
+        @JavascriptInterface
+        public void update(final int number) {
+            if (updating) return;
+            updating = true;
+            new Thread(new Runnable() {
+                public void run() {
+                    int result;
+                    try {
+                        result = updater.download(number);
+                    } catch (Exception e) {
+                        result = -1;
+                    }
+                    updating = false;
+                    if (result == Updater.OK) {
+                        ui.post(new Runnable() {
+                            public void run() {
+                                if (web == null) return;
+                                web.clearCache(true);
+                                web.loadUrl("http://127.0.0.1:" + port + "/index.html");
+                            }
+                        });
+                    } else {
+                        js("window.__update&&__update('" + (result == Updater.NEEDS_APK ? "apk" : "failed") + "')");
+                    }
+                }
+            }, "update").start();
+        }
+
+        /** The page is up: the files it came from work. */
+        @JavascriptInterface
+        public void booted() { updater.booted(); }
 
         /** Android's share sheet, for invitations. */
         @JavascriptInterface

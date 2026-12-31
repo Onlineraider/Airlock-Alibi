@@ -13,6 +13,7 @@
     "test:multiplayer": "node tests/publiclobby.mjs && node tests/hidemp.mjs && node tests/multiplayer.mjs",
     "test:minigames": "node tools/build.mjs && node tests/minigames.mjs",
     "test:audio": "node tests/audio.mjs",
+    "test:update": "node tests/update.mjs",
     "build:apk": "npm run build && gradle -p android :app:assembleRelease",
     "test:lan": "node tools/build.mjs && node tests/lan.mjs",
     "test:ui": "node tools/build.mjs && node tests/ui.mjs"

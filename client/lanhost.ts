@@ -12,6 +12,9 @@ interface NativeHost {
   close(id: number, code: number, reason: string): void;
   lobbies(json: string): void;
   invite(text: string): void;
+  /** fetch the game files of release 1.1.n, then reload; missing in older apps */
+  update?(n: number): void;
+  booted?(): void;
 }
 
 export interface LanInfo { port: number; addresses: string[]; }

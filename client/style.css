@@ -63,6 +63,10 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .card:focus-vi
 .brand h1 span { display: block; }
 .brand h1 span:first-child { color: var(--amber); }
 .brand p { font-size: clamp(16px, 2.8vmin, 22px); color: var(--dim); margin-top: 1.4vmin; }
+.update-notice:not(:empty) { margin-top: 10px; }
+.update-notice p { margin: 0; }
+.brand-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
+.version { background: none; border: 0; padding: 12px 4px 4px; color: var(--dim); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .hero { display: flex; gap: 1vmin; margin-top: 3vmin; }
 .hero canvas { width: clamp(54px, 13vmin, 120px); height: clamp(70px, 17vmin, 156px); animation: float 3.4s ease-in-out infinite; }
 @keyframes float { 50% { transform: translateY(-8px); } }
