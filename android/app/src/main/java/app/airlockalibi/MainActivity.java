@@ -1,8 +1,10 @@
 package app.airlockalibi;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -89,7 +91,7 @@ public class MainActivity extends Activity {
         try {
             port = server.start(PORT);
         } catch (IOException e) {
-            Toast.makeText(this, "Airlock Alibi: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Space Intrigues: " + e.getMessage(), Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -105,8 +107,17 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (url.startsWith("http://127.0.0.1:" + port + "/")) return false;
+                // the links in the credits open in the phone's browser
+                if (url.startsWith("https://github.com/") || url.startsWith("https://onlineraider.itch.io/")) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (ActivityNotFoundException ignored) {
+                        // no browser installed
+                    }
+                }
                 // only the game itself is ever shown in here
-                return !url.startsWith("http://127.0.0.1:" + port + "/");
+                return true;
             }
         });
         web.addJavascriptInterface(new Bridge(), "AirlockHost");

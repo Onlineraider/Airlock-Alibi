@@ -121,7 +121,7 @@ const S = {
   reconnecting: ['Connection lost. Reconnecting…', 'Verbindung verloren. Verbinde neu…'],
   lobby: ['Lobby', 'Lobby'],
   inviteShare: ['Invite', 'Einladen'],
-  inviteText: ['Join my Airlock Alibi lobby. Code: {c}', 'Komm in meine Airlock-Alibi-Lobby. Code: {c}'],
+  inviteText: ['Join my Space Intrigues lobby. Code: {c}', 'Komm in meine Space-Intrigues-Lobby. Code: {c}'],
   copyThis: ['Copy this link', 'Diesen Link kopieren'],
   character: ['Your character', 'Deine Figur'],
   share: ['Share', 'Teilen'],
@@ -393,8 +393,8 @@ const S = {
     '<h3>Crew</h3><p>Erledige die Aufgaben aus deiner Liste. Merk dir, wer wohin geht. Melde Leichen, ruf am Tisch im Atrium eine Notfallsitzung ein und stimm dann ab. Die Crew gewinnt, wenn alle Aufgaben erledigt oder alle Saboteure rausgeworfen sind.</p><h3>Saboteure</h3><p>Tu so, als würdest du arbeiten. Schalte Crewmitglieder aus, wenn niemand hinschaut, nutz die Schächte und sabotiere die Station. Du gewinnst, wenn man dich nicht mehr überstimmen kann oder eine Kernschmelze oder ein Luftleck nicht rechtzeitig behoben wird.</p><h3>Versteckspiel</h3><p>Als Spielmodus wählbar. Ein Sucher, den alle kennen, startet nach kurzem Vorsprung. Es gibt keine Sitzungen: Lauf weg, versteck dich, schlüpf für ein paar Sekunden in einen Schacht und erledige Aufgaben, um die Uhr zu verkürzen. Eine Gefahrenanzeige und Verfolgungsmusik verraten, wie nah der Sucher ist. In der Schlussjagd wird er schneller und sieht alle paar Sekunden, wo ihr seid. Ein Überlebender reicht zum Sieg.</p><h3>Sonderrollen</h3><p>Der Host kann über zwei Dutzend Rollen einschalten: für die Crew, für die Saboteure, Einzelgänger, die für sich spielen, und das Liebespaar. Deine Rollen-Karte oben links sagt, was du kannst. Fähigkeit: Taste G.</p><h3>Sitzungen</h3><p>Schreib im Chat oder nutz die Schnellknöpfe. Die Bots verstehen, wen du beschuldigst, wo du angeblich warst und was du gesehen haben willst, und sie merken es sich.</p><h3>Steuerung</h3><p>PC: WASD oder Pfeile laufen, E oder Leertaste benutzen, Q ausschalten, R melden, V Schacht, F Sabotage, Tab Karte, Escape Menü.<br>Handy und Tablet: links auf dem Bildschirm ziehen zum Laufen, rechts die Knöpfe antippen.</p>',
   ],
   creditsBody: [
-    '<p>Airlock Alibi is an original game. All art is drawn by code and all music and sound effects are synthesised in your browser.</p><p>Fonts: Oxanium and Atkinson Hyperlegible, both under the SIL Open Font License.</p><p>No trackers, no shop, no accounts.</p>',
-    '<p>Airlock Alibi ist ein eigenständiges Spiel. Die gesamte Grafik wird per Code gezeichnet, Musik und Effekte entstehen direkt in deinem Browser.</p><p>Schriften: Oxanium und Atkinson Hyperlegible, beide unter der SIL Open Font License.</p><p>Keine Tracker, kein Shop, keine Konten.</p>',
+    '<p>Space Intrigues is an original game. All art is drawn by code and all music and sound effects are synthesised in your browser.</p><p><a href="https://github.com/Onlineraider/Airlock-Alibi" target="_blank" rel="noopener">The project on GitHub</a></p><p><a href="https://onlineraider.itch.io/amongus" target="_blank" rel="noopener">The game on itch.io</a></p><p>Fonts: Oxanium and Atkinson Hyperlegible, both under the SIL Open Font License.</p><p>No trackers, no shop, no accounts.</p>',
+    '<p>Space Intrigues ist ein eigenständiges Spiel. Die gesamte Grafik wird per Code gezeichnet, Musik und Effekte entstehen direkt in deinem Browser.</p><p><a href="https://github.com/Onlineraider/Airlock-Alibi" target="_blank" rel="noopener">Das Projekt auf GitHub</a></p><p><a href="https://onlineraider.itch.io/amongus" target="_blank" rel="noopener">Das Spiel auf itch.io</a></p><p>Schriften: Oxanium und Atkinson Hyperlegible, beide unter der SIL Open Font License.</p><p>Keine Tracker, kein Shop, keine Konten.</p>',
   ],
 } satisfies Record<string, Entry>;
 

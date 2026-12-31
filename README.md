@@ -1,10 +1,12 @@
-# Airlock Alibi
+# Space Intrigues
 
 Ein Social-Deduction-Spiel im Browser: Eine Crew hält die Station Meridian am Laufen, während Saboteure unter ihnen ihr Unwesen treiben. Allein gegen Bots oder online mit Freunden, auf Deutsch oder Englisch, auf PC, Tablet und Handy.
 
 **Herunterladen:** Unter [Releases](https://github.com/Onlineraider/Airlock-Alibi/releases/latest) liegen nach jedem Stand auf `main`:
 - `airlock-alibi.apk`: die Android-App,
 - `airlock-alibi-web.zip`: die fertige Website. Entpacken und den Inhalt auf deinen Webspace laden.
+
+Das Spiel gibt es auch auf [itch.io](https://onlineraider.itch.io/amongus). Dateinamen, Server-Adresse und das Repository heißen weiterhin `airlock-alibi`, damit Updates, gespeicherte Einstellungen und Links weiter funktionieren.
 
 Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingestellt.
 
@@ -198,7 +200,7 @@ Beim ersten Mal fragt Cloudflare eventuell nach einer `workers.dev`-Subdomain. A
 https://airlock-alibi.deinname.workers.dev
 ```
 
-Öffnest du sie im Browser, erscheint „Airlock Alibi multiplayer server is running.“
+Öffnest du sie im Browser, erscheint „Space Intrigues multiplayer server is running.“
 
 In `config.js` steht bereits deine Adresse, **ohne** `https://`:
 

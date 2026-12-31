@@ -26,7 +26,7 @@ export default {
       });
     }
     const m = url.pathname.match(/^\/room\/([A-Z]{5})$/);
-    if (!m) return new Response('Airlock Alibi multiplayer server is running.\n', { headers: { 'content-type': 'text/plain' } });
+    if (!m) return new Response('Space Intrigues multiplayer server is running.\n', { headers: { 'content-type': 'text/plain' } });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     if (refused) return new Response('Origin not allowed', { status: 403 });
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(request);

@@ -193,7 +193,7 @@ function title() {
         button(t('jukebox'), () => jukebox(), 'key small'),
         button(t('credits'), () => info('credits', 'creditsBody'), 'key small')));
     screen.replaceChildren(
-      h('div', { class: 'brand' }, h('h1', {}, h('span', {}, 'Airlock'), h('span', {}, 'Alibi')), h('p', {}, t('tagline')), hero,
+      h('div', { class: 'brand' }, h('h1', {}, h('span', {}, 'Space'), h('span', {}, 'Intrigues')), h('p', {}, t('tagline')), hero,
         button(t('character'), () => wardrobe(() => {
           looks[0] = prefs.look;
           (hero.firstElementChild as HTMLCanvasElement).dataset.color = String(prefs.color);

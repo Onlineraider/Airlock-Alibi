@@ -122,4 +122,4 @@ jobs:
           This APK has a temporary signature. To install a newer one, uninstall the old app first."
           fi
           gh release create "v1.1.$GITHUB_RUN_NUMBER" out/airlock-alibi.apk out/airlock-alibi-web.zip \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Airlock Alibi 1.1.$GITHUB_RUN_NUMBER" --notes "$notes"
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Space Intrigues 1.1.$GITHUB_RUN_NUMBER" --notes "$notes"
