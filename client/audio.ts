@@ -1,7 +1,8 @@
 // All music and sound effects are synthesised with WebAudio: nothing to download,
 // works offline, no licensing questions.
 import { prefs } from './prefs';
-import { CREW_PIECES, PIECES, PLACES, midi, type NoiseOpts, type Synth, type ToneOpts, type TrackId } from './music';
+import { CREW_PIECES, PIECES, PLACES, midi, type GuitarOpts, type NoiseOpts, type Synth, type ToneOpts, type TrackId } from './music';
+import type { RoleId } from '../shared/roles';
 
 /** 'game' stands for whichever of the crew pieces is currently on. */
 export type Track = 'none' | 'game' | TrackId;
@@ -29,6 +30,11 @@ export class AudioEngine implements Synth {
   private jingle = 0;
   private live = false;
   private alarmTimer = 0;
+  // the chase: how near the seeker is, and whether it is the last stretch
+  private dread = 1;
+  private frantic = false;
+  private strings = new Map<number, AudioBuffer>();
+  private amps = new WeakMap<AudioNode, AudioNode>();
 
   /** Must run inside a user gesture. */
   unlock() {
@@ -87,11 +93,12 @@ export class AudioEngine implements Synth {
   }
 
   /** Renders a piece or a room to samples, for checking levels without speakers. */
-  static async render(what: { track: TrackId } | { room: string }, seconds: number): Promise<AudioBuffer> {
+  static async render(what: { track: TrackId; level?: number } | { room: string }, seconds: number): Promise<AudioBuffer> {
     const ctx = new OfflineAudioContext(2, Math.floor(44100 * seconds), 44100);
     const a = new AudioEngine();
     a.build(ctx);
     if ('track' in what) {
+      a.dread = what.level ?? 1;   // the chase piece grows with danger
       a.setTrack(what.track);
       const p = PIECES[what.track], step = 60 / p.bpm / 4;
       for (let k = 0; k * step < seconds; k++) a.playStep(p, k, 0.05 + k * step, step);
@@ -179,6 +186,88 @@ export class AudioEngine implements Synth {
     }
   }
 
+  // ------------------------------------------------------------ guitar
+
+  /** A plucked string, computed once per note (Karplus-Strong). */
+  private pluck(n: number): AudioBuffer {
+    let buf = this.strings.get(n);
+    if (buf) return buf;
+    const ctx = this.ctx!, rate = ctx.sampleRate;
+    const period = Math.max(2, Math.round(rate / midi(n)));
+    buf = ctx.createBuffer(1, Math.floor(rate * 1.6), rate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < period; i++) d[i] = Math.random() * 2 - 1;
+    for (let i = period; i < d.length; i++) d[i] = (d[i - period] + d[i - period + 1]) * 0.4985;
+    this.strings.set(n, buf);
+    return buf;
+  }
+
+  /** Overdrive and speaker cabinet in front of a bus. Chords through one amp growl. */
+  private amp(bus: AudioNode): AudioNode {
+    let input = this.amps.get(bus);
+    if (input) return input;
+    const ctx = this.ctx!;
+    const drive = ctx.createGain();
+    drive.gain.value = 5;
+    const clip = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh(((i / (curve.length - 1)) * 2 - 1) * 3.2);
+    clip.curve = curve;
+    clip.oversample = '2x';
+    const filter = (type: BiquadFilterType, f: number, q = 0.8, gain = 0) => {
+      const node = ctx.createBiquadFilter();
+      node.type = type; node.frequency.value = f; node.Q.value = q; node.gain.value = gain;
+      return node;
+    };
+    const out = ctx.createGain();
+    out.gain.value = 0.2;
+    drive.connect(clip).connect(filter('highpass', 85)).connect(filter('peaking', 750, 0.9, 4)).connect(filter('lowpass', 3600)).connect(out);
+    out.connect(bus);
+    this.amps.set(bus, (input = drive));
+    return input;
+  }
+
+  guitar(o: GuitarOpts) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.pluck(o.n);
+    if (o.bend) {
+      src.playbackRate.setValueAtTime(Math.pow(2, -o.bend / 12), o.t);
+      src.playbackRate.exponentialRampToValueAtTime(1, o.t + Math.min(0.22, o.d * 0.5));
+    }
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(o.g, o.t);
+    g.gain.setTargetAtTime(0.0001, o.t + o.d, o.mute ? 0.015 : 0.09);
+    const end = o.t + o.d + (o.mute ? 0.12 : 0.6);
+    if (o.vibrato && src.detune) {
+      const lfo = ctx.createOscillator(), depth = ctx.createGain();
+      lfo.frequency.value = 5.5;
+      depth.gain.value = o.vibrato;
+      lfo.connect(depth).connect(src.detune);
+      lfo.start(o.t + 0.2);
+      lfo.stop(end);
+    }
+    src.connect(g);
+    g.connect(this.amp(o.bus));
+    src.start(o.t);
+    src.stop(end);
+  }
+
+  // ------------------------------------------------------------ chase
+
+  /** How loud the chase is at a given nearness. */
+  private chaseGain(level: number) { return 0.24 + level * level * 0.82; }
+
+  /** Nearness of the seeker, 0..1. The chase piece grows louder and fuller with it. */
+  setDread(level: number, frantic: boolean) {
+    this.frantic = frantic;
+    const next = Math.max(0, Math.min(1, level));
+    if (Math.abs(next - this.dread) < 0.01) return;
+    this.dread = next;
+    if (this.ctx && this.playing === 'chase') this.trackGain?.gain.setTargetAtTime(this.chaseGain(next), this.ctx.currentTime, 0.2);
+  }
+
   // ------------------------------------------------------------ music
 
   setTrack(track: Track) {
@@ -203,7 +292,7 @@ export class AudioEngine implements Synth {
     if (!id) return;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, ctx.currentTime);
-    g.gain.setTargetAtTime(PIECES[id].gain ?? 1, ctx.currentTime, 0.4);
+    g.gain.setTargetAtTime(id === 'chase' ? this.chaseGain(this.dread) : PIECES[id].gain ?? 1, ctx.currentTime, id === 'chase' ? 0.12 : 0.4);
     g.connect(this.musicBus);
     this.trackGain = g;
     this.nextNote = ctx.currentTime + 0.1;
@@ -218,7 +307,7 @@ export class AudioEngine implements Synth {
     if (!this.trackGain || !this.playing) return;
     if (this.track === 'game' && ctx.currentTime - this.pieceSince > PIECE_SECONDS) this.play(CREW_PIECES[++this.piece % CREW_PIECES.length]);
     const piece = PIECES[this.playing!];
-    const sixteenth = 60 / piece.bpm / 4;
+    const sixteenth = 60 / (piece.bpm * (this.playing === 'chase' && this.frantic ? 1.14 : 1)) / 4;
     if (this.nextNote < ctx.currentTime - 0.3) this.nextNote = ctx.currentTime + 0.05;
     while (this.nextNote < ctx.currentTime + 0.25) {
       this.playStep(piece, this.step, this.nextNote, sixteenth);
@@ -228,7 +317,7 @@ export class AudioEngine implements Synth {
   }
 
   private playStep(piece: (typeof PIECES)[TrackId], step: number, t: number, s: number) {
-    piece.play({ synth: this, bus: this.trackGain!, step, i: step % 16, bar: Math.floor(step / 16), t, s });
+    piece.play({ synth: this, bus: this.trackGain!, step, i: step % 16, bar: Math.floor(step / 16), t, s, level: this.dread });
   }
 
   // ------------------------------------------------------------ rooms
@@ -383,6 +472,38 @@ export class AudioEngine implements Synth {
     const t = this.now();
     for (const [at, g] of [[0, 0.3], [0.17, 0.2]]) this.tone({ f: 82, to: 44, d: 0.13, g: g * (0.5 + level * 0.3), t: t + at });
   }
+
+  // special roles
+
+  /** Somebody used a role's button; `near` fades it with distance. */
+  ability(role: RoleId, near = 1) {
+    const t = this.now(), g = near;
+    if (role === 'shifter') for (let k = 0; k < 5; k++) this.tone({ f: midi(62 + k * 4), to: midi(58 + k * 5), d: 0.12, g: 0.09 * g, type: 'square', lp: 2200, t: t + k * 0.05, rev: 0.6 });
+    else if (role === 'phantom') this.noise({ d: 0.8, a: 0.3, g: 0.14 * g, f: 2600, to: 300, q: 3, t, rev: 0.9 });
+    else if (role === 'cleaner') for (let k = 0; k < 6; k++) this.tone({ f: midi(84 + ((k * 5) % 12)), d: 0.08, g: 0.06 * g, t: t + k * 0.05, rev: 0.7 });
+    else if (role === 'camo') { this.noise({ d: 0.9, a: 0.1, g: 0.16 * g, f: 1200, q: 0.6, t }); this.tone({ f: 500, to: 90, d: 0.7, g: 0.12 * g, type: 'sawtooth', lp: 900, t }); }
+    else if (role === 'bomber') for (let k = 0; k < 3; k++) this.tone({ f: 1480, d: 0.07, g: 0.12 * g, type: 'square', lp: 3000, t: t + k * 0.14 });
+    else if (role === 'vampire') { this.tone({ f: 220, to: 70, d: 0.4, g: 0.2 * g, type: 'sawtooth', lp: 700, t }); this.noise({ d: 0.12, g: 0.12 * g, f: 2800, t }); }
+    else if (role === 'sheriff') { this.kill(); }
+    else if (role === 'sprinter') this.noise({ d: 0.4, a: 0.08, g: 0.16 * g, f: 400, to: 3200, q: 2, t });
+    else if (role === 'medic' || role === 'angel' || role === 'survivor') [72, 79, 84].forEach((n, k) => this.tone({ f: midi(n), d: 0.5, g: 0.09 * g, type: 'triangle', t: t + k * 0.07, rev: 0.8 }));
+    else [67, 74].forEach((n, k) => this.tone({ f: midi(n), d: 0.14, g: 0.1 * g, type: 'triangle', t: t + k * 0.08, rev: 0.4 }));
+  }
+
+  intel() { const t = this.now(); [81, 88, 93].forEach((n, k) => this.tone({ f: midi(n), d: 0.3, g: 0.08, t: t + k * 0.09, rev: 0.8 })); }
+
+  shield() { const t = this.now(); this.tone({ f: 900, to: 1900, d: 0.3, g: 0.14, type: 'triangle', t, rev: 0.7 }); this.noise({ d: 0.25, g: 0.14, f: 5000, type: 'highpass', t }); }
+
+  heartbreak() { const t = this.now(); [76, 72, 69].forEach((n, k) => this.tone({ f: midi(n), d: 0.5, g: 0.1, type: 'triangle', t: t + k * 0.18, rev: 0.9 })); }
+
+  bomb(near = 1) {
+    const t = this.now();
+    this.noise({ d: 1.1, g: 0.6 * near, f: 900, to: 60, type: 'lowpass', t, rev: 0.6 });
+    this.tone({ f: 120, to: 28, d: 0.9, g: 0.6 * near, t });
+    this.noise({ d: 0.12, g: 0.3 * near, f: 3000, type: 'highpass', t });
+  }
+
+  siren() { const t = this.now(); for (let k = 0; k < 3; k++) this.tone({ f: 500, to: 950, d: 0.45, g: 0.13, type: 'sawtooth', lp: 2200, t: t + k * 0.5, rev: 0.6 }); }
 
   /** The clock jumps forward. */
   timeCut() { const t = this.now(); this.tone({ f: midi(91), d: 0.08, g: 0.07, type: 'triangle', t }); this.tone({ f: midi(86), d: 0.14, g: 0.07, type: 'triangle', t: t + 0.07, rev: 0.4 }); }

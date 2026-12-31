@@ -13,12 +13,12 @@ import {
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { View } from '../../shared/types';
 import { BUTTON, CORRIDORS, ROOMS, TILE, VENTS, vent } from '../../shared/map';
-import { COLORS } from '../../shared/constants';
+import { BOMB_RADIUS, COLORS } from '../../shared/constants';
 import { unpackLook } from '../../shared/looks';
 import { CONE_HALF } from '../../shared/sight';
 import { prefs } from '../prefs';
 import { hatInfo } from './outfits';
-import type { Frame, Renderer } from './renderer';
+import { TAGS, type Frame, type Renderer } from './renderer';
 import { Crew } from './three/crew';
 import { materials, painted, type Materials } from './three/kit';
 import { StationModel } from './three/station';
@@ -326,6 +326,12 @@ export class FirstPerson {
     }
     if (f.highlight) this.ring(f.highlight.x, f.highlight.y, Math.min(120, f.highlight.r * 2), f.highlight.color.startsWith('#') ? f.highlight.color : '#ffffff', 0.9, 1.8);
     if (v.you.vent) for (const q of VENTS.filter((o) => o.net === vent(v.you.vent!).net)) this.ring(q.x, q.y, 70, q.id === v.you.vent ? '#ffd45e' : '#ff7a88', 0.85, 3.6);
+    for (const b of f.view.bombs) {
+      const on = Math.sin(f.time * (6 + Math.max(0, 6 - b.left) * 4)) > 0;
+      this.ring(b.x, b.y, BOMB_RADIUS * 2, '#ff5a46', on ? 0.75 : 0.3, 2.2);
+      this.ring(b.x, b.y, 34, on ? '#ff4d3d' : '#7a2a2a', 1, 2.6);
+      this.beam(beams++, b.x, b.y, '#ff5a46', on ? 0.45 : 0.12);
+    }
     for (let i = beams; i < this.beams.length; i++) this.beams[i].visible = false;
   }
 
@@ -363,7 +369,7 @@ export class FirstPerson {
       if (!root.visible) continue;
       root.position.set(a.x, 0, a.y);
       root.rotation.y = q.turn;
-      q.model.fade(a.vis * Math.min(1, 0.4 + (len - 16) / 80));
+      q.model.fade(a.vis * Math.min(1, 0.4 + (len - 16) / 80) * (p.faded ? 0.3 : 1));
       q.model.pose(f.time, a.walk, moving, r.moodOf(v, p.id, a.x, a.y));
 
       if (f.targetId === p.id) this.ring(a.x, a.y, 58, '#ff4d5e', 1, 2);
@@ -520,20 +526,27 @@ export class FirstPerson {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     for (const { p, a, self, dead } of actors) {
-      if (self) continue;
+      if (self || v.camo) continue;
       const hat = unpackLook(p.look).hat;
       const rise = hat ? Math.max(0, -hatInfo(hat).top - 74) : 0;
       const at = this.project(a.x, (80 + rise) * PERSON, a.y);
       if (!at || at.depth > far) continue;
       const size = Math.max(11, Math.min(18, (this.focal / at.depth) * 9));
       c.font = `700 ${size}px "Atkinson Hyperlegible", system-ui, sans-serif`;
-      c.globalAlpha = a.vis * (dead ? 0.6 : 1) * Math.min(1, (far - at.depth) / (far * 0.25));
+      c.globalAlpha = a.vis * (dead ? 0.6 : p.faded ? 0.45 : 1) * Math.min(1, (far - at.depth) / (far * 0.25));
       c.lineWidth = 3.5;
       c.strokeStyle = 'rgba(5,8,18,.85)';
       const y = Math.max(14, at.y);
       c.strokeText(p.name, at.x, y);
       c.fillStyle = p.imp ? '#ff7a88' : '#fff';
       c.fillText(p.name, at.x, y);
+      if (p.tag) {
+        const [mark, color] = TAGS[p.tag];
+        const tx = at.x - c.measureText(p.name).width / 2 - 10;
+        c.strokeText(mark, tx, y);
+        c.fillStyle = color;
+        c.fillText(mark, tx, y);
+      }
       if (p.isBot) {
         const w = c.measureText(p.name).width;
         c.fillStyle = 'rgba(5,8,18,.85)';
@@ -571,14 +584,14 @@ export class FirstPerson {
       c.restore();
       this.label(`${metres} m`, x, y + 19);
     }
-    // pings of the final hunt show through walls and darkness
-    for (const q of f.view.hide?.pings ?? []) {
+    // beacons show through walls and darkness
+    for (const q of f.beacons ?? []) {
       const at = this.project(q.x, 40, q.y);
       const p = at && at.x > 30 && at.x < W - 30 && at.y > 30 && at.y < H - 30 ? at : this.around(q.x, q.y);
       const k = (f.time * 1.4) % 1;
-      c.strokeStyle = `rgba(255,77,94,${1 - k})`; c.lineWidth = 4;
+      c.strokeStyle = q.color; c.globalAlpha = 1 - k; c.lineWidth = 4;
       c.beginPath(); c.arc(p.x, p.y, 8 + k * 30, 0, 7); c.stroke();
-      c.fillStyle = '#ff4d5e'; c.strokeStyle = '#0b1020'; c.lineWidth = 2.5;
+      c.globalAlpha = 1; c.fillStyle = q.color; c.strokeStyle = '#0b1020'; c.lineWidth = 2.5;
       c.beginPath(); c.arc(p.x, p.y, 7, 0, 7); c.fill(); c.stroke();
     }
   }
@@ -667,11 +680,12 @@ export class FirstPerson {
       else { c.beginPath(); c.arc(at.x, at.y, 5.5, 0, Math.PI * 2); c.fill(); c.stroke(); }
     }
     c.globalAlpha = 1;
-    for (const q of v.hide?.pings ?? []) {
+    for (const q of f.beacons ?? []) {
       const p = spot(q.x, q.y), t = (f.time * 1.4) % 1;
-      c.strokeStyle = `rgba(255,77,94,${1 - t})`; c.lineWidth = 3;
+      c.strokeStyle = q.color; c.globalAlpha = 1 - t; c.lineWidth = 3;
       c.beginPath(); c.arc(p.x, p.y, 4 + t * 11, 0, Math.PI * 2); c.stroke();
     }
+    c.globalAlpha = 1;
     c.fillStyle = '#fff'; c.strokeStyle = '#0b1020'; c.lineWidth = 1.4;
     c.beginPath(); c.moveTo(cx, cy - 7); c.lineTo(cx + 5, cy + 6); c.lineTo(cx, cy + 3); c.lineTo(cx - 5, cy + 6); c.closePath(); c.fill(); c.stroke();
     c.restore();

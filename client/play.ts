@@ -1,6 +1,7 @@
 // Drives one match on screen: movement, HUD, interactions, overlays and sound.
 import type { GameEvent, Phase, TaskInst, View } from '../shared/types';
-import { KILL_RANGE, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../shared/constants';
+import { ABILITY_RANGE, BOMB_RADIUS, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../shared/constants';
+import { roleDef } from '../shared/roles';
 import { BUTTON, FIX_STATIONS, TILE, VENTS, WORLD_H, WORLD_W, roomAt, roomName, station, taskType, vent, type FixStation } from '../shared/map';
 import { Nav } from '../shared/nav';
 import { inCone, turnBetween } from '../shared/sight';
@@ -16,7 +17,8 @@ import { openMinigame, type OpenGame } from './minigames';
 import { MeetingUI } from './ui/meeting';
 import { MapView } from './ui/mapview';
 import { deathCine, ejectCine, endCine, meetingCine, revealCine, type Cine } from './ui/cinematics';
-import { button, h, toast } from './ui/dom';
+import { button, h, portrait, toast } from './ui/dom';
+import { RoleHud, disguisePicker, lang } from './ui/roles';
 
 interface Action { el: HTMLButtonElement; label: HTMLElement; icon: HTMLElement; cd: HTMLElement; }
 
@@ -29,6 +31,7 @@ const ICONS: Record<string, string> = {
   emergency: '<path d="M5 18h14M7 18v-4a5 5 0 0 1 10 0v4M12 3v2M4 7l2 1.5M20 7l-2 1.5"/>',
   map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zm6-2v14m6-12v14"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  ability: '',
   view: '<path d="M2 12s3.5-6.500 10-6.500S22 12 22 12s-3.5 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 };
 const icon = (name: string) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
@@ -59,6 +62,9 @@ export class Play {
   private ejectInfo: Extract<GameEvent, { type: 'eject' }> | null = null;
   private killedBy: number | null = null;
   private menuEl: HTMLElement | null = null;
+  private roles = new RoleHud();
+  private picker: HTMLElement | null = null;
+  private progressEl: HTMLElement;
   private tasksOpen = window.innerHeight > 500;
   private taskSig = '';
   private ventSig = '';
@@ -82,6 +88,13 @@ export class Play {
   private blindfold: HTMLElement;
   private dangerEl: HTMLElement;
   private beatIn = 0;
+  private calmFor = 9;
+  private chasing = false;
+  private meter: HTMLElement;
+  private meterFace: HTMLElement;
+  private meterShown = 0;
+  private hiders: HTMLElement;
+  private hiderSig = '';
   private finalFor = 0;
   private fps: FirstPerson | null = null;
   private gone = false;
@@ -114,8 +127,13 @@ export class Play {
     this.clockTime = h('b');
     this.clockSub = h('span');
     this.clock = h('div', { class: 'hide-clock', hidden: true }, this.clockTime, this.clockSub);
+    const hideTop = () => h('div', { class: 'hide-top' }, this.clock, this.meter, this.hiders);
     this.blindfold = h('div', { class: 'blindfold', hidden: true }, h('p'), h('b'));
     this.dangerEl = h('div', { class: 'dread', 'aria-hidden': 'true' });
+    this.meterFace = h('span', { class: 'face-box' });
+    this.meter = h('div', { class: 'meter', hidden: true, role: 'meter', 'aria-label': t('danger'), 'aria-valuemin': '0', 'aria-valuemax': '5' },
+      h('span', {}, t('danger')), h('div', { class: 'cells' }, ...[0, 1, 2, 3, 4].map(() => h('i'))), this.meterFace);
+    this.hiders = h('div', { class: 'hiders' });
 
     const action = (key: string, label: string, hot: string, run: () => void) => {
       const ic = h('span', { class: 'ic', html: icon(key) });
@@ -127,6 +145,7 @@ export class Play {
       return el;
     };
     const bar = h('div', { class: 'actions' },
+      action('ability', '', 'G', () => this.doAbility()),
       action('sabotage', t('sabotage'), 'F', () => this.toggleMap()),
       action('vent', t('ventBtn'), 'V', () => this.doVent()),
       action('report', t('report'), 'R', () => this.doReport()),
@@ -134,9 +153,11 @@ export class Play {
       action('use', t('use'), 'E', () => this.doUse()));
 
     const tool = (name: string, label: string, run: () => void) => button(h('span', { html: icon(name) }), run, 'key tool', { 'aria-label': label });
+    this.progressEl = h('div', { class: 'progress' }, this.taskBarLabel, h('div', { class: 'track' }, this.taskBar));
     this.el = h('div', { class: 'hud' },
-      this.dangerEl, this.blindfold, this.clock,
-      h('div', { class: 'top-left' }, h('div', { class: 'progress' }, this.taskBarLabel, h('div', { class: 'track' }, this.taskBar)), h('div', { class: 'tasks' }, this.taskHead, this.taskList)),
+      this.dangerEl, this.blindfold, hideTop(),
+      h('div', { class: 'top-left' }, this.progressEl, h('div', { class: 'tasks' }, this.taskHead, this.taskList), this.roles.el),
+      this.roles.panel,
       h('div', { class: 'top-right' }, this.where, tool('view', t('viewSwitch'), () => this.toggleView()), tool('map', t('mapBtn'), () => this.toggleMap()), tool('menu', t('menu'), () => this.toggleMenu())),
       this.banner, this.note, this.ventRow, this.fastBtn, bar, this.overlays);
     root.appendChild(this.el);
@@ -185,7 +206,7 @@ export class Play {
   /** Drags, mouse and arrow keys turn the head; panels give the mouse back. */
   private look(v: View, dt: number) {
     if (!this.fps) return;
-    const free = !this.game && !this.menuEl && !this.map && !this.meeting && !this.death?.el.isConnected && v.phase === 'play';
+    const free = !this.game && !this.menuEl && !this.map && !this.meeting && !this.picker && !this.death?.el.isConnected && v.phase === 'play';
     this.input.lookable = free;
     if (document.pointerLockElement && (!free || !this.ventRow.hidden)) document.exitPointerLock();
     const drag = this.input.takeLook();
@@ -196,7 +217,8 @@ export class Play {
 
   private key(k: Key) {
     if (k === 'menu') {
-      if (this.game) this.game.close();
+      if (this.picker) this.closePicker();
+      else if (this.game) this.game.close();
       else if (this.map) this.toggleMap();
       else this.toggleMenu();
       return;
@@ -207,6 +229,7 @@ export class Play {
     else if (k === 'kill') this.doKill();
     else if (k === 'report') this.doReport();
     else if (k === 'vent') this.doVent();
+    else if (k === 'ability') { if (!this.game && !this.map) this.doAbility(); }
     else if (k === 'sabotage') { const v = this.session.view; if (v?.you.role === 'imp' && !v.hide) this.toggleMap(); }
     else if (k === 'map') this.toggleMap();
   }
@@ -214,14 +237,56 @@ export class Play {
   // ------------------------------------------------------------ targets
 
   private killTarget(v: View): number | null {
-    if (v.you.role !== 'imp' || !v.you.alive || v.you.vent) return null;
-    let best: number | null = null, bd = KILL_RANGE;
+    const me = v.you;
+    const armed = me.role === 'imp' || me.perk === 'wolf' || me.perk === 'sheriff';
+    // a vanished phantom cannot strike
+    if (!armed || !me.alive || me.vent || (me.perk === 'phantom' && me.abilityLeft > 0)) return null;
+    let best: number | null = null, bd: number = me.killRange;
     for (const p of v.players) {
-      if (p.id === v.you.id || !p.visible || !p.alive || p.imp || p.left || !this.inLight(p.x, p.y)) continue;
+      if (p.id === me.id || !p.visible || !p.alive || (me.role === 'imp' && p.imp) || p.left || p.faded || !this.inLight(p.x, p.y)) continue;
       const d = Math.hypot(p.x - this.x, p.y - this.y);
       if (d <= bd && this.nav.los(this.x, this.y, p.x, p.y)) { bd = d; best = p.id; }
     }
     return best;
+  }
+
+  /** Whom or what the role's button would work on: a player, or a body to clean. */
+  private abilityTarget(v: View): number | null {
+    const me = v.you;
+    if (!me.perk) return null;
+    const def = roleDef(me.perk);
+    const ghost = !me.alive;
+    const list = def.aim === 'body' ? v.bodies
+      : def.aim === 'player' ? v.players.filter((p) => p.id !== me.id && p.visible && p.alive && !p.left && !p.faded && !(me.perk === 'gagger' && p.imp)) : [];
+    let best: number | null = null, bd = ABILITY_RANGE;
+    for (const q of list) {
+      const d = Math.hypot(q.x - this.x, q.y - this.y);
+      if (d <= bd && (ghost || (this.inLight(q.x, q.y) && this.nav.los(this.x, this.y, q.x, q.y)))) { bd = d; best = q.id; }
+    }
+    return best;
+  }
+
+  /** Does the role have a button at all, and is this the moment to show it? */
+  private abilityShown(v: View) {
+    const me = v.you;
+    if (v.hide || !me.perk || !roleDef(me.perk).button) return false;
+    // the guardian angel only works once they are gone, everybody else while alive
+    return me.perk === 'angel' ? !me.alive : me.alive;
+  }
+
+  private canRevert(v: View) {
+    const me = v.you;
+    return me.abilityLeft > 0 && (me.perk === 'shifter' || me.perk === 'phantom');
+  }
+
+  private abilityReady(v: View) {
+    const me = v.you;
+    if (!this.abilityShown(v)) return false;
+    if (this.canRevert(v)) return true;
+    if (me.vent || me.abilityCd > 0 || me.abilityLeft > 0) return false;
+    const def = roleDef(me.perk!);
+    if (def.charges && me.charges <= 0) return false;
+    return def.aim === 'self' || def.aim === 'pick' || this.abilityTarget(v) !== null;
   }
 
   private reportTarget(v: View) {
@@ -263,6 +328,26 @@ export class Play {
     if (target !== null && v.you.killCd <= 0) { this.flush(); this.session.act({ t: 'kill', target }); }
   }
 
+  private doAbility() {
+    const v = this.session.view;
+    if (!v || v.phase !== 'play') return;
+    if (this.picker) { this.closePicker(); return; }
+    if (!this.abilityReady(v)) return;
+    this.flush();
+    if (this.canRevert(v)) { this.session.act({ t: 'ability' }); return; }
+    if (roleDef(v.you.perk!).aim === 'pick') {
+      this.input.clear();
+      this.picker = disguisePicker(v, (target) => { this.closePicker(); this.session.act({ t: 'ability', target }); }, () => this.closePicker());
+      this.overlays.appendChild(this.picker);
+      return;
+    }
+    const target = this.abilityTarget(v);
+    this.session.act(target === null ? { t: 'ability' } : { t: 'ability', target });
+    audio.ability(v.you.perk!);
+  }
+
+  private closePicker() { this.picker?.remove(); this.picker = null; }
+
   private doReport() {
     const v = this.session.view;
     if (!v || v.phase !== 'play') return;
@@ -272,7 +357,8 @@ export class Play {
 
   private doVent() {
     const v = this.session.view;
-    if (!v || v.phase !== 'play' || v.you.role !== (v.hide ? 'crew' : 'imp') || !v.you.alive) return;
+    if (!v || v.phase !== 'play' || !v.you.alive) return;
+    if (v.hide ? v.you.role !== 'crew' : v.you.role !== 'imp' && v.you.perk !== 'mechanic') return;
     this.flush();
     if (v.you.vent) this.session.act({ t: 'vent', op: 'exit' });
     else { const q = this.nearVent(); if (q) this.session.act({ t: 'vent', op: 'enter', vent: q.id }); }
@@ -316,7 +402,8 @@ export class Play {
 
   /** The app's back button: close what is open, otherwise open the menu. */
   back() {
-    if (this.menuEl) this.toggleMenu();
+    if (this.picker) this.closePicker();
+    else if (this.menuEl) this.toggleMenu();
     else if (this.map) this.toggleMap();
     else if (this.game) this.closeGame();
     else this.toggleMenu();
@@ -362,14 +449,49 @@ export class Play {
     const pan = (x: number) => Math.max(-1, Math.min(1, (x - this.x) / 400));
     switch (e.type) {
       case 'kill': {
-        if (e.victim === v.you.id) { this.killedBy = e.killer; this.renderer.flash('#bff4ff', 0.8); break; }
+        const heart = e.killer === e.victim;
+        if (e.victim === v.you.id) { this.killedBy = e.killer; this.renderer.flash(heart ? '#ff8fd0' : '#bff4ff', 0.8); break; }
+        if (heart) { this.renderer.burst(e.x, e.y - 34, '#ff8fd0', 20, 90); audio.heartbreak(); break; }
         audio.kill(pan(e.x));
+        // nobody to be seen behind a bomb, a bite or a jammed suit
         const a = this.renderer.actors.get(e.killer);
-        this.renderer.zap(a?.x ?? e.x, a?.y ?? e.y, e.x, e.y);
+        if (e.killer >= 0) this.renderer.zap(a?.x ?? e.x, a?.y ?? e.y, e.x, e.y);
+        else { this.renderer.burst(e.x, e.y - 30, '#ffe07a', 22, 180, 'spark'); this.renderer.ring(e.x, e.y - 20, '#bdf3ff', 80); }
         this.renderer.shake(e.killer === v.you.id ? 14 : 9);
         this.renderer.flash('#bff4ff', 0.28);
         break;
       }
+      case 'ability': {
+        const near = Math.max(0, 1 - dist(e.x, e.y) / 700);
+        if (e.role === 'shifter') { this.renderer.burst(e.x, e.y - 30, '#ff7a88', 24, 110); this.renderer.ring(e.x, e.y - 10, '#ff7a88', 70); }
+        else if (e.role === 'phantom') this.renderer.burst(e.x, e.y - 30, 'rgba(190,200,230,.85)', 26, 70);
+        else if (e.role === 'cleaner') this.renderer.burst(e.x, e.y - 8, '#c9f7ff', 30, 90);
+        else if (e.role === 'vampire') this.renderer.burst(e.x, e.y - 34, '#ff4d6e', 10, 60);
+        else if (e.role === 'sheriff') this.renderer.ring(e.x, e.y - 20, '#ffd45e', 90);
+        else this.renderer.ring(e.x, e.y, '#ff5a6a', 70);
+        if (e.who !== v.you.id && near > 0) audio.ability(e.role, near);
+        break;
+      }
+      case 'intel':
+        toast(this.roles.note(v, e.intel), 4200);
+        audio.intel();
+        break;
+      case 'blocked':
+        this.renderer.ring(e.x, e.y - 20, '#7df3ff', 110);
+        this.renderer.burst(e.x, e.y - 30, '#7df3ff', 26, 170, 'spark');
+        audio.shield();
+        break;
+      case 'boom':
+        audio.bomb(Math.max(0.25, 1 - dist(e.x, e.y) / 1100));
+        this.renderer.burst(e.x, e.y - 10, '#ffb14d', 46, 340, 'spark');
+        this.renderer.burst(e.x, e.y - 10, '#ff5a4a', 30, 220);
+        this.renderer.ring(e.x, e.y, '#ffd27a', BOMB_RADIUS);
+        if (dist(e.x, e.y) < 650) { this.renderer.shake(16); this.renderer.flash('#ffd9a0', 0.4); }
+        break;
+      case 'alert':
+        audio.siren();
+        toast(t('alarm', { r: roomName(roomAt(e.x, e.y), prefs.lang) }), 4200);
+        break;
       case 'vent':
         this.renderer.ventEffect(e.vent);
         audio.vent(pan(e.x), e.who === v.you.id ? 0.7 : 1);
@@ -476,6 +598,7 @@ export class Play {
     const meetingPhase = p === 'meetingIntro' || p === 'discuss' || p === 'vote' || p === 'result';
     if (p !== 'play') {
       this.closeGame();
+      this.closePicker();
       if (this.map) this.toggleMap();
       this.input.clear();
       this.session.speed = 1;
@@ -533,8 +656,15 @@ export class Play {
       this.enterPhase(v, prev);
     }
     if (this.prevAlive && !v.you.alive && this.killedBy !== null) {
-      const k = v.players.find((p) => p.id === this.killedBy), me = v.players.find((p) => p.id === v.you.id);
-      if (k && me && v.phase !== 'over') { this.closeGame(); this.death = deathCine(k, me); this.overlays.appendChild(this.death.el); }
+      const me = v.players.find((p) => p.id === v.you.id);
+      const heart = this.killedBy === v.you.id;
+      const k = heart ? undefined : v.players.find((p) => p.id === this.killedBy);
+      if (me && v.phase !== 'over') {
+        this.closeGame();
+        this.closePicker();
+        this.death = deathCine(k ?? null, me, heart ? t('heartbreak') : k ? '' : t('unknownCulprit'));
+        this.overlays.appendChild(this.death.el);
+      }
       this.killedBy = null;
     }
     this.prevAlive = v.you.alive;
@@ -545,6 +675,7 @@ export class Play {
     const axis = this.fps ? this.fps.steer(push) : push;
     const held = !!v.hide && v.you.role === 'imp' && v.hide.headStart > 0;
     const can = v.phase === 'play' && !this.game && !this.menuEl && !this.map && !v.you.vent && !held;
+    if (this.picker && (!v.you.alive || v.you.perk !== 'shifter')) this.closePicker();
     this.moving = can && (axis.x !== 0 || axis.y !== 0);
     if (v.you.vent) { this.x = v.you.x; this.y = v.you.y; }
     if (this.moving) {
@@ -584,7 +715,16 @@ export class Play {
     else if (v.phase === 'vote' || v.phase === 'result') audio.setTrack('vote');
     else if (v.phase === 'eject') audio.setTrack('eject');
     else if (v.phase === 'reveal') audio.setTrack('none');
-    else if (v.hide) audio.setTrack(v.hide.final ? 'chase' : !v.you.alive ? 'ghost' : v.you.role === 'imp' ? 'saboteur' : 'hide');
+    else if (v.hide) {
+      const seeking = v.you.role === 'imp';
+      // hiders hear the seeker coming; in the last stretch everybody is on edge
+      let level = v.you.alive && !seeking ? v.hide.danger : 0;
+      if (v.hide.final && v.you.alive) level = Math.max(level, seeking ? 0.62 : 0.5);
+      if (level > 0.02) { this.chasing = true; this.calmFor = 0; }
+      else if ((this.calmFor += dt) > 2.5 || !v.you.alive) this.chasing = false;
+      audio.setDread(level, v.hide.final);
+      audio.setTrack(this.chasing ? 'chase' : !v.you.alive ? 'ghost' : seeking ? 'saboteur' : 'hide');
+    }
     else if (s === 'reactor' || s === 'oxygen' || s === 'lights') audio.setTrack(s);
     else audio.setTrack(!v.you.alive ? 'ghost' : v.you.role === 'imp' ? 'saboteur' : 'game');
     audio.setRoom(v.phase === 'play' ? roomAt(this.x, this.y) : null);
@@ -599,12 +739,18 @@ export class Play {
     const seeking = v.you.role === 'imp';
     const held = !!hd && playing && seeking && hd.headStart > 0;
     this.blindfold.hidden = !held;
-    const level = hd && playing && v.you.alive ? hd.danger : 0;
-    if (this.dangerEl.dataset.level !== String(level)) this.dangerEl.dataset.level = String(level);
+    const near = hd && playing && v.you.alive ? hd.danger : 0;
+    const tier = String(near > 0.75 ? 3 : near > 0.45 ? 2 : near > 0.12 ? 1 : 0);
+    if (this.dangerEl.dataset.level !== tier) this.dangerEl.dataset.level = tier;
+    this.updateMeter(v, near, dt);
     if (!hd || !playing) return;
-    if (level) {
+    if (near > 0.05) {
       this.beatIn -= dt;
-      if (this.beatIn <= 0) { this.beatIn = [0, 1.15, 0.78, 0.48][level]; audio.heartbeat(level); }
+      if (this.beatIn <= 0) {
+        this.beatIn = 1.3 - near * 0.9;
+        audio.heartbeat(1 + near * 2);
+        if (near > 0.8) this.renderer.shake(3);
+      }
     } else this.beatIn = 0;
     this.finalFor = Math.max(0, this.finalFor - dt);
 
@@ -621,11 +767,42 @@ export class Play {
     this.clock.classList.toggle('final', hd.final);
   }
 
+  /** The danger meter of the hiders and the row of faces under the clock. */
+  private updateMeter(v: View, near: number, dt: number) {
+    const hd = v.hide, playing = v.phase === 'play';
+    this.meter.hidden = !hd || !playing || !hd.meter || !v.you.alive || v.you.role === 'imp' || hd.headStart > 0;
+    this.hiders.hidden = !hd || !playing;
+    if (!hd || !playing) return;
+    if (!this.meter.hidden) {
+      // the bar follows quickly up and a little slower down
+      this.meterShown += (near - this.meterShown) * Math.min(1, dt * (near > this.meterShown ? 12 : 4));
+      const cells = this.meterShown > 0.02 ? Math.min(5, Math.ceil(this.meterShown * 5)) : 0;
+      if (this.meter.dataset.cells !== String(cells)) {
+        this.meter.dataset.cells = String(cells);
+        this.meter.setAttribute('aria-valuenow', String(cells));
+        [...this.meter.children[1].children].forEach((c, i) => c.classList.toggle('on', i < cells));
+      }
+      const seeker = v.players.find((p) => p.id === hd.seeker);
+      if (seeker && this.meterFace.dataset.who !== `${seeker.color}.${seeker.look}`) {
+        this.meterFace.dataset.who = `${seeker.color}.${seeker.look}`;
+        this.meterFace.replaceChildren(portrait(seeker.color, 26, 'angry', false, seeker.look));
+      }
+    }
+    const list = v.players.filter((p) => p.id !== hd.seeker && !p.left);
+    const sig = list.map((p) => `${p.id}${p.alive ? '' : 'x'}${p.color}.${p.look}`).join();
+    if (sig !== this.hiderSig) {
+      this.hiderSig = sig;
+      this.hiders.replaceChildren(...list.map((p) => h('span', { class: p.alive ? '' : 'gone', title: p.name }, portrait(p.color, 20, p.alive ? 'idle' : 'dead', !p.alive, p.look))));
+    }
+  }
+
   private updateHud(v: View) {
     const me = v.you;
     const playing = v.phase === 'play';
     // progress and task list
-    this.taskBar.style.width = `${Math.round(v.taskProgress * 1000) / 10}%`;
+    this.progressEl.hidden = v.taskProgress < 0;
+    this.taskBar.style.width = `${Math.max(0, Math.round(v.taskProgress * 1000) / 10)}%`;
+    this.roles.update(v);
     if (v.commsDown !== this.lastCommsDown) { this.lastCommsDown = v.commsDown; this.taskBarLabel.textContent = v.commsDown ? t('commsDown') : t('taskbar'); this.taskSig = ''; }
     const sig = `${this.tasksOpen}|${v.commsDown}|${me.tasks.map((q) => `${q.step}${q.done}`).join()}`;
     if (sig !== this.taskSig) {
@@ -674,13 +851,26 @@ export class Play {
     set('use', !(v.hide && me.role === 'imp'), !!use && (use.kind !== 'button' || use.ready), use?.kind === 'button' && me.emergencies > 0 ? me.emergencyCd : 0);
     const imp = me.role === 'imp';
     const hd = v.hide;
-    set('kill', imp && me.alive, this.killTarget(v) !== null && me.killCd <= 0, me.killCd);
+    const armed = imp || me.perk === 'wolf' || me.perk === 'sheriff';
+    set('kill', armed && me.alive, this.killTarget(v) !== null && me.killCd <= 0, me.killCd);
+    const skill = this.abilityShown(v) ? roleDef(me.perk!) : null;
+    const sk = this.actions.ability;
+    if (skill) {
+      if (sk.el.dataset.role !== skill.id) { sk.el.dataset.role = skill.id; sk.icon.textContent = skill.icon; }
+      const text = this.canRevert(v) ? t(me.perk === 'shifter' ? 'revert' : 'reappear') : `${skill.button![lang()]}${skill.charges ? ` (${me.charges})` : ''}`;
+      if (sk.label.textContent !== text) { sk.label.textContent = text; sk.label.classList.toggle('long', text.length > 8); sk.el.setAttribute('aria-label', text); }
+    }
+    set('ability', !!skill, this.abilityReady(v), me.abilityLeft > 0 ? me.abilityLeft : me.abilityCd);
+    sk.el.classList.toggle('running', me.abilityLeft > 0);
     set('report', me.alive && !hd, this.reportTarget(v) !== null);
     set('sabotage', imp && !hd, !s && me.sabCd <= 0, s ? 0 : me.sabCd);
     if (hd) set('vent', !imp && me.alive, !!me.vent || (!!this.nearVent() && hd.ventUses > 0 && !hd.final), me.vent ? hd.ventLeft : 0);
-    else set('vent', imp && me.alive, !!me.vent || !!this.nearVent());
+    else {
+      const mech = me.perk === 'mechanic';
+      set('vent', (imp || mech) && me.alive, !!me.vent || (!!this.nearVent() && !(mech && me.abilityCd > 0)), mech ? (me.vent ? me.abilityLeft : me.abilityCd) : 0);
+    }
     this.actions.vent.label.textContent = me.vent ? t('leaveVent') : hd ? `${t('hideBtn')} (${hd.ventUses})` : t('ventBtn');
-    this.actions.kill.label.textContent = t(hd ? 'catchBtn' : 'kill');
+    this.actions.kill.label.textContent = t(hd ? 'catchBtn' : me.perk === 'vampire' ? 'bite' : 'kill');
 
     const ventSig = me.vent && playing && !hd ? me.vent : '';
     if (ventSig !== this.ventSig) {
@@ -707,9 +897,14 @@ export class Play {
       else if (use?.kind === 'button') highlight = { x: BUTTON.x, y: BUTTON.y + 6, r: 40, color: use.ready ? '#ff5a6a' : '#8b97ad' };
     }
     const metal = (x: number, y: number) => !['quarters', 'garden'].includes(roomAt(x, y));
+    // places that show through walls: the final hunt, a siren, a tagged player
+    const beacons: NonNullable<Frame['beacons']> = [];
+    for (const q of v.hide?.pings ?? []) beacons.push({ x: q.x, y: q.y, color: '#ff4d5e' });
+    for (const q of v.alerts) beacons.push({ x: q.x, y: q.y, color: '#ffb000' });
+    if (v.you.track) beacons.push({ x: v.you.track.x, y: v.you.track.y, color: '#4fd8ff' });
     const frame: Frame = {
       view: this.lightedView(v), aim: this.lit ? this.aim : null, selfX: this.x, selfY: this.y, selfMoving: this.moving, selfFacing: this.facing,
-      time: this.time, dt, markers, highlight, targetId: this.killTarget(v),
+      time: this.time, dt, markers, highlight, targetId: this.killTarget(v), beacons: v.phase === 'play' ? beacons : [],
       cinematic: v.phase !== 'play',
       onStep: (x, y, self) => {
         const d = Math.hypot(x - this.x, y - this.y);
@@ -720,21 +915,21 @@ export class Play {
     };
     if (this.fps) { this.fps.render(frame); return; }
     this.renderer.render(frame);
-    this.drawArrows(v, markers);
+    this.drawArrows(v, markers, frame.beacons!);
   }
 
   /** Edge-of-screen pointers to repairs and the closest open task. */
-  private drawArrows(v: View, markers: Marker[]) {
+  private drawArrows(v: View, markers: Marker[], beacons: NonNullable<Frame['beacons']>) {
     if (v.phase !== 'play') return;
     const r = this.renderer, c = r.ctx;
-    // pings of the final hunt show through walls and darkness
-    for (const q of v.hide?.pings ?? []) {
+    // beacons show through walls and darkness
+    for (const q of beacons) {
       const p = r.worldToScreen(q.x, q.y), x = Math.max(26, Math.min(r.w - 26, p.x)), y = Math.max(26, Math.min(r.h - 26, p.y));
       const k = (this.time * 1.4) % 1;
       c.setTransform(r.dpr, 0, 0, r.dpr, 0, 0);
-      c.strokeStyle = `rgba(255,77,94,${1 - k})`; c.lineWidth = 4;
+      c.strokeStyle = q.color; c.globalAlpha = 1 - k; c.lineWidth = 4;
       c.beginPath(); c.arc(x, y, 8 + k * 30, 0, 7); c.stroke();
-      c.fillStyle = '#ff4d5e'; c.strokeStyle = '#0b1020'; c.lineWidth = 2.5;
+      c.globalAlpha = 1; c.fillStyle = q.color; c.strokeStyle = '#0b1020'; c.lineWidth = 2.5;
       c.beginPath(); c.arc(x, y, 7, 0, 7); c.fill(); c.stroke();
     }
     const fixes = markers.filter((m) => m.kind === 'fix');
@@ -762,6 +957,8 @@ export class Play {
     this.leaveFirst();
     this.input.firstPerson = false;
     this.closeGame();
+    this.closePicker();
+    audio.setDread(1, false);       // the sound test plays the chase in full
     this.meeting?.dispose();
     this.cine?.dispose();
     this.death?.dispose();

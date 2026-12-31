@@ -1,6 +1,8 @@
 // Full-screen moments: role reveal, takedown, meeting call, airlock ejection, end screen.
 import type { GameEvent, View } from '../../shared/types';
 import { COLORS } from '../../shared/constants';
+import { roleDef, type RoleId } from '../../shared/roles';
+import { lang, roleName, TEAM_KEY } from './rules';
 import { audio } from '../audio';
 import { prefs } from '../prefs';
 import { t } from '../i18n';
@@ -14,13 +16,19 @@ function stage(cls: string, ...children: (Node | string | null)[]) {
 }
 
 /** A row of animated technicians. Returns the element and a stop function. */
-function lineup(members: { color: number; look?: number; name: string; mood: Mood; you?: boolean; dead?: boolean }[], size: number) {
+function lineup(members: { color: number; look?: number; name: string; mood: Mood; you?: boolean; dead?: boolean; role?: RoleId | null }[], size: number) {
   const faces: HTMLCanvasElement[] = [];
   const row = h('div', { class: 'lineup' }, ...members.map((m, i) => {
     const cv = h('canvas', { class: 'face' });
     cv.style.width = `${size}px`; cv.style.height = `${size * 1.3}px`;
     faces[i] = cv;
-    const fig = h('figure', { class: m.you ? 'you' : '' }, cv, h('figcaption', {}, m.name));
+    let role: HTMLElement | null = null;
+    if (m.role) {
+      const r = roleDef(m.role);
+      role = h('small', {}, `${r.icon} ${roleName(r)}`);
+      role.style.color = r.color;
+    }
+    const fig = h('figure', { class: m.you ? 'you' : '' }, cv, h('figcaption', {}, m.name, role));
     fig.style.animationDelay = `${i * 0.08}s`;
     return fig;
   }));
@@ -58,17 +66,25 @@ export function revealCine(view: View): Cine {
   if (view.hide) return hideReveal(view);
   const me = view.you;
   const imp = me.role === 'imp';
+  const def = me.perk ? roleDef(me.perk) : null;
+  const neutral = def?.team === 'neutral';
   const members = view.players
     .filter((p) => !p.left && (imp ? p.imp : true))
     .sort((a, b) => (a.id === me.id ? -1 : b.id === me.id ? 1 : 0))
     .map((p) => ({ color: p.color, look: p.look, name: p.name, mood: (imp ? 'angry' : 'idle') as Mood, you: p.id === me.id }));
-  const line = lineup(members, members.length > 7 ? 48 : 68);
+  const line = lineup(members, members.length > 10 ? 40 : members.length > 7 ? 48 : 68);
   const impCount = view.players.filter((p) => p.imp).length;
-  audio.reveal(imp);
-  const el = stage(imp ? 'reveal imp' : 'reveal crew',
+  audio.reveal(imp || neutral);
+  const title = h('h1', {}, def ? roleName(def) : imp ? t('imp') : t('crewmate'));
+  if (def) title.style.color = def.color;
+  const love = me.love === null ? null : view.players.find((p) => p.id === me.love);
+  const el = stage(`reveal ${imp ? 'imp' : neutral ? 'neutral' : 'crew'}`,
     h('p', { class: 'small-line' }, t('youAre')),
-    h('h1', {}, imp ? t('imp') : t('crewmate')),
-    h('p', {}, imp ? t('revealImp') : t('revealCrew')),
+    def ? h('div', { class: 'role-mark', 'aria-hidden': 'true' }, def.icon) : null,
+    title,
+    def ? h('p', { class: 'team' }, t(TEAM_KEY[def.team])) : null,
+    h('p', {}, def ? def.about[lang()] : imp ? t('revealImp') : t('revealCrew')),
+    love ? h('p', { class: 'love' }, `❤ ${t('loveWith', { p: love.name })}`) : null,
     line.row,
     imp && impCount > 1 ? h('p', { class: 'dim' }, t('amongYou', { n: impCount })) : null);
   return { el, dispose: () => { line.stop(); el.remove(); } };
@@ -92,9 +108,10 @@ export function meetingCine(view: View): Cine {
 
 type Dressed = { color: number; look?: number };
 
-export function deathCine(killer: Dressed, victim: Dressed): Cine {
+/** How you went. Without a killer in sight, only the fall and a line about it. */
+export function deathCine(killer: Dressed | null, victim: Dressed, caption = ''): Cine {
   const canvas = h('canvas');
-  const el = stage('death', canvas);
+  const el = stage('death', canvas, caption ? h('p', { class: 'death-note' }, caption) : null);
   let raf = 0;
   const start = performance.now();
   const draw = () => {
@@ -104,13 +121,15 @@ export function deathCine(killer: Dressed, victim: Dressed): Cine {
     const s = Math.min(w / 360, hh / 200);
     c.translate(w / 2, hh / 2 + 70 * s);
     const jitter = k > 0.45 && k < 1.2 && prefs.shake ? () => (Math.random() - 0.5) * 5 * s : () => 0;
-    c.save(); c.translate(-80 * s - Math.max(0, 0.45 - k) * 300 * s, 0); c.scale(s * 2, s * 2);
-    drawChar(c, { color: killer.color, outfit: killer.look, t: k, facing: 1, mood: 'angry' }); c.restore();
-    c.save(); c.translate(80 * s + jitter(), jitter());
+    if (killer) {
+      c.save(); c.translate(-80 * s - Math.max(0, 0.45 - k) * 300 * s, 0); c.scale(s * 2, s * 2);
+      drawChar(c, { color: killer.color, outfit: killer.look, t: k, facing: 1, mood: 'angry' }); c.restore();
+    }
+    c.save(); c.translate((killer ? 80 * s : 0) + jitter(), jitter());
     if (k > 1.2) { const f = Math.min(1, (k - 1.2) * 3); c.rotate(f * 1.35); c.translate(0, f * 14 * s); }
     c.scale(s * 2, s * 2);
     drawChar(c, { color: victim.color, outfit: victim.look, t: k, facing: -1, mood: k < 0.45 ? 'shock' : 'dead' }); c.restore();
-    if (k > 0.45 && k < 1.2) {
+    if (killer && k > 0.45 && k < 1.2) {
       for (let n = 0; n < 3; n++) {
         c.strokeStyle = n === 1 ? '#fff' : '#8fe8ff'; c.lineWidth = (n === 1 ? 2 : 4) * s;
         c.beginPath(); c.moveTo(-52 * s, -48 * s);
@@ -122,7 +141,8 @@ export function deathCine(killer: Dressed, victim: Dressed): Cine {
   };
   requestAnimationFrame(draw);
   window.setTimeout(() => audio.kill(), 420);
-  const timer = window.setTimeout(() => el.remove(), 2300);
+  const timer = window.setTimeout(() => el.remove(), caption ? 2900 : 2300);
+  if (caption) el.style.animationDuration = '2.9s';
   return { el, dispose: () => { cancelAnimationFrame(raf); clearTimeout(timer); el.remove(); } };
 }
 
@@ -135,7 +155,8 @@ export function ejectCine(view: View, info: EjectInfo): Cine {
   const text = !p ? t(info.tie ? 'tieEject' : 'noEject')
     : info.role === null ? t('wasEjected', { p: p.name })
     : t(info.role === 'imp' ? 'wasImp' : 'wasNot', { p: p.name });
-  const rest = info.remaining === null ? '' : info.remaining === 1 ? t('remain1') : info.remaining === 0 ? t('remain0') : t('remain', { n: info.remaining });
+  const left = info.remaining === null ? '' : info.remaining === 1 ? t('remain1') : info.remaining === 0 ? t('remain0') : t('remain', { n: info.remaining });
+  const rest = info.perk ? `${t('ejectedRole', { r: roleName(roleDef(info.perk)) })}. ${left}` : left;
   const stars = Array.from({ length: 140 }, () => [Math.random(), Math.random(), 0.2 + Math.random()]);
   const start = performance.now();
   let raf = 0, typed = 0;
@@ -193,11 +214,12 @@ export function ejectCine(view: View, info: EjectInfo): Cine {
 
 export function endCine(view: View, opts: { again: (() => void) | null; againLabel: string; quit: () => void }): Cine {
   const over = view.over!;
-  const won = view.you.role === over.winner;
-  const team = view.players.filter((p) => over.roles[p.id] === over.winner);
-  const losers = view.players.filter((p) => over.roles[p.id] !== over.winner);
-  const line = lineup(team.map((p) => ({ color: p.color, look: p.look, name: p.name, mood: 'happy' as Mood, you: p.id === view.you.id })), team.length > 6 ? 56 : 76);
-  const other = lineup(losers.map((p) => ({ color: p.color, look: p.look, name: `${p.name}`, mood: 'shock' as Mood, you: p.id === view.you.id })), 36);
+  const won = over.winners.includes(view.you.id);
+  const team = view.players.filter((p) => over.winners.includes(p.id));
+  const losers = view.players.filter((p) => !over.winners.includes(p.id));
+  const figure = (mood: Mood) => (p: View['players'][number]) => ({ color: p.color, look: p.look, name: p.name, mood, you: p.id === view.you.id, role: over.perks[p.id] });
+  const line = lineup(team.map(figure('happy')), team.length > 10 ? 44 : team.length > 6 ? 56 : 76);
+  const other = lineup(losers.map(figure('shock')), 36);
   audio.stinger(won);
   const confetti = h('div', { class: 'confetti', 'aria-hidden': 'true' });
   if (won && prefs.shake) {
@@ -207,15 +229,18 @@ export function endCine(view: View, opts: { again: (() => void) | null; againLab
       confetti.appendChild(bit);
     }
   }
+  const headline = view.hide ? t(over.winner === 'crew' ? 'hidersWin' : 'seekerWins')
+    : t(over.winner === 'crew' ? 'crewWins' : over.winner === 'imp' ? 'impWins' : `win_${over.winner}` as 'win_jester');
   const stat = (label: string, value: number) => h('div', {}, h('b', {}, String(value)), h('span', {}, label));
   const el = stage(`end ${over.winner} ${won ? 'won' : 'lost'}`,
     confetti,
     h('div', { class: 'end-scroll' },
       h('h1', {}, won ? t('victory') : t('defeat')),
-      h('h3', {}, view.hide ? t(over.winner === 'crew' ? 'hidersWin' : 'seekerWins') : t(over.winner === 'crew' ? 'crewWins' : 'impWins')),
+      h('h3', {}, headline),
       h('p', {}, t(`why_${over.why}` as 'why_tasks')),
       line.row,
-      h('div', { class: 'versus' }, h('span', { class: 'dim' }, view.hide ? t(over.winner === 'crew' ? 'roleSeeker' : 'roleHider') : t(over.winner === 'crew' ? 'impostors' : 'crewmate')), other.row),
+      losers.length ? h('div', { class: 'versus' }, h('span', { class: 'dim' },
+        view.hide ? t(over.winner === 'crew' ? 'roleSeeker' : 'roleHider') : t('theRest')), other.row) : null,
       h('div', { class: 'stats' }, ...(view.hide
         ? [stat(t('sum_caught'), view.stats.kills), stat(t('sum_survivors'), view.players.filter((p) => p.alive && !p.left && over.roles[p.id] === 'crew').length), stat(t('sum_tasks'), view.stats.tasksDone)]
         : [stat(t('sum_kills'), view.stats.kills), stat(t('sum_meetings'), view.stats.meetings), stat(t('sum_tasks'), view.stats.tasksDone)])),

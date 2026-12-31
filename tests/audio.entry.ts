@@ -3,7 +3,7 @@ import { AudioEngine } from '../client/audio';
 import { PIECES, PLACES, type TrackId } from '../client/music';
 import { ROOMS } from '../shared/map';
 
-async function measure(what: { track: TrackId } | { room: string }, seconds: number) {
+async function measure(what: { track: TrackId; level?: number } | { room: string }, seconds: number) {
   const buf = await AudioEngine.render(what, seconds);
   let peak = 0, sum = 0, n = 0;
   for (let c = 0; c < buf.numberOfChannels; c++) {

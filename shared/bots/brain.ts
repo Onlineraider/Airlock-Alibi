@@ -3,11 +3,12 @@
 import type { Game } from '../game';
 import type { GameEvent, Player, TaskInst, Body, SabotageKind } from '../types';
 import { BUTTON, DOOR_ROOMS, FIX_STATIONS, ROOMS, STATIONS, VENTS, TILE, placeAt, roomAt, roomCenter, taskType, vent, type Station } from '../map';
-import { KILL_RANGE, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../constants';
+import { KILL_RANGES, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../constants';
 import type { Point } from '../nav';
 import { inCone, turnBetween } from '../sight';
 import { Memory, SKILLS, TRAITS, type Skill, type Trait } from './memory';
 import { Social } from './social';
+import { fleeBombs, playRole } from './roles';
 
 export type Goal =
   | { g: 'idle'; until: number }
@@ -40,6 +41,7 @@ export class Brain {
   private ignoreBodies = new Set<number>();
   private fixChoice: number | null = null;
   wantsButton = false;
+  learnedDead = new Set<number>();                  // what a scientist read off the panel
   private huntFrom = 0;
   // the flashlight of 3d matches
   private heading: number | null = null;   // where the body is turned
@@ -59,6 +61,13 @@ export class Brain {
   get rng() { return this.game.rng; }
   get isImp() { return this.me.role === 'imp'; }
   partners(): number[] { return this.isImp ? this.game.players.filter((p) => p.role === 'imp' && p.id !== this.id).map((p) => p.id) : []; }
+  /** Plays against the others and has to hide it. */
+  get hostile() { return this.isImp || this.me.perk === 'wolf'; }
+  get killRange() { return KILL_RANGES[this.game.settings.killDistance]; }
+  /** Fair game for a hostile bot. */
+  prey(p: Player): boolean { return p.id !== this.id && p.id !== this.me.love && (this.isImp ? p.role !== 'imp' : true); }
+  /** How much this bot suspects whoever it believes it is looking at. */
+  suspicion(p: Player): number { const as = this.game.apparentId(p); return as < 0 || as === this.id ? 0 : this.mem.score(as); }
   protected reaction() { return this.rng.range(this.skill.react[0], this.skill.react[1]); }
 
   update(dt: number) {
@@ -128,32 +137,38 @@ export class Brain {
     const g = this.game, me = this.me, now = g.time;
     this.mem.logSelf(roomAt(me.x, me.y), now);
     this.visible = g.players.filter((p) => p.id !== me.id && p.alive && !p.left && g.canSee(me, p));
+    if (me.love !== null) this.mem.cleared.add(me.love);
     for (const p of this.visible) {
-      const others = this.visible.filter((q) => q.id !== p.id && Math.hypot(q.x - p.x, q.y - p.y) < 170).map((q) => q.id);
+      // behind jammed suits or a borrowed face you only know what you see
+      const who = g.apparentId(p);
+      if (who < 0 || who === me.id) continue;
+      const others = this.visible.filter((q) => q.id !== p.id && Math.hypot(q.x - p.x, q.y - p.y) < 170).map((q) => g.apparentId(q)).filter((q) => q >= 0 && q !== who);
       const dist = Math.hypot(p.x - me.x, p.y - me.y);
       if (dist < 170) others.push(me.id);
-      this.mem.see(p.id, placeAt(p.x, p.y).room, now, p.x, p.y, others);
-      if (dist < 190 && !this.isImp) this.mem.together.set(p.id, Math.min(30, (this.mem.together.get(p.id) ?? 0) + dt));
-      if (this.skill.watchTasks && !this.isImp) this.watchTask(p);
+      this.mem.see(who, placeAt(p.x, p.y).room, now, p.x, p.y, others);
+      if (dist < 190 && !this.hostile) this.mem.together.set(who, Math.min(30, (this.mem.together.get(who) ?? 0) + dt));
+      if (this.skill.watchTasks && !this.hostile) this.watchTask(p, who);
     }
     for (const b of g.bodies) {
       if (this.bodyNoticed.has(b.id) || !g.canSeePoint(me, b.x, b.y)) continue;
       this.bodyNoticed.set(b.id, now + this.reaction());
-      if (!this.isImp) this.analyseScene(b);
+      if (!this.hostile) this.analyseScene(b);
     }
   }
 
-  private watchTask(p: Player) {
+  private watchTask(p: Player, who: number) {
     const g = this.game;
     const st = !p.moving ? STATIONS.find((s) => Math.hypot(s.x - p.x, s.y - p.y) < USE_RANGE) : undefined;
-    const w = this.watching.get(p.id);
-    if (st && !w) this.watching.set(p.id, { st: st.id, t0: g.time, progress: g.progress() });
+    const w = this.watching.get(who);
+    // without a live task bar there is nothing to check it against
+    if (g.settings.taskBar !== 'always') return;
+    if (st && !w) this.watching.set(who, { st: st.id, t0: g.time, progress: g.progress() });
     else if (!st && w) {
-      this.watching.delete(p.id);
+      this.watching.delete(who);
       const dur = g.time - w.t0;
       if (dur < 2.5 || dur > 20 || g.sabotage?.kind === 'comms' || st === undefined && !p.moving) return;
-      if (g.progress() <= w.progress + 1e-6) this.mem.add(p.id, 'fake_task', 0.7, g.time, g.stats.meetings, placeAt(p.x, p.y).room);
-      else this.mem.add(p.id, 'fake_task', -0.25, g.time, g.stats.meetings);
+      if (g.progress() <= w.progress + 1e-6) this.mem.add(who, 'fake_task', 0.7, g.time, g.stats.meetings, placeAt(p.x, p.y).room);
+      else this.mem.add(who, 'fake_task', -0.25, g.time, g.stats.meetings);
     }
   }
 
@@ -174,11 +189,12 @@ export class Brain {
     const g = this.game, me = this.me, m = g.stats.meetings;
     switch (e.type) {
       case 'kill':
-        if (e.killer === this.id) {
+        // somebody wearing my face is not me
+        if (e.killer === this.id && e.victim !== this.id && g.killerOf.get(e.victim) === this.id) {
           this.lastKill = { t: g.time, room: placeAt(e.x, e.y).room, victim: e.victim, x: e.x, y: e.y };
           this.ignoreBodies.add(e.victim);
           this.planEscape();
-        } else if (e.victim !== this.id && me.alive && !this.isImp) {
+        } else if (e.victim !== this.id && me.alive && !this.hostile && e.killer >= 0 && e.killer !== e.victim && e.killer !== this.id) {
           this.mem.add(e.killer, 'kill', 14, g.time, m, placeAt(e.x, e.y).room);
           this.social.witnessed('kill', e.killer, placeAt(e.x, e.y).room, e.victim);
           this.urgent = { suspect: e.killer, at: g.time + this.reaction() };
@@ -186,11 +202,34 @@ export class Brain {
         }
         break;
       case 'vent':
-        if (e.who !== this.id && me.alive && !this.isImp) {
-          this.mem.add(e.who, 'vent', 11, g.time, m, placeAt(e.x, e.y).room);
+        if (e.who !== this.id && e.who >= 0 && me.alive && !this.hostile) {
+          // with mechanics around, a vent alone proves much less
+          this.mem.add(e.who, 'vent', g.settings.roles.mechanic ? 3 : 11, g.time, m, placeAt(e.x, e.y).room);
           this.social.witnessed('vent', e.who, placeAt(e.x, e.y).room);
           this.urgent = { suspect: e.who, at: g.time + this.reaction() };
         }
+        break;
+      case 'ability':
+        // shape shifting, vanishing, biting: things no crew member can do
+        if (e.who !== this.id && e.who >= 0 && me.alive && !this.hostile && e.role !== 'sheriff' && (e.on || this.rng.chance(this.skill.care < 0.2 ? 0.75 : this.skill.care < 0.6 ? 0.55 : 0.35))) {
+          this.mem.add(e.who, 'powers', 11, g.time, m, placeAt(e.x, e.y).room);
+          this.social.witnessed('powers', e.who, placeAt(e.x, e.y).room);
+          this.urgent = { suspect: e.who, at: g.time + this.reaction() };
+        }
+        break;
+      case 'intel': {
+        const it = e.intel;
+        if (it.k === 'sensedEvil' && it.p !== undefined) this.mem.add(it.p, 'sensed', 10, g.time, m);
+        else if (it.k === 'sensedGood' && it.p !== undefined) this.mem.cleared.add(it.p);
+        else if (it.k === 'snitch' && me.perk === 'snitch' && it.p !== undefined) this.mem.add(it.p, 'sensed', 12, g.time, m);
+        else if (it.k === 'clue') this.social.gotClue(!!it.light, !!it.hat);
+        break;
+      }
+      case 'blocked':
+        if (e.victim !== this.id) { this.killAt = 0; this.goal = null; this.planEscape(); }
+        break;
+      case 'alert':
+        if (me.alive && !this.hostile) this.goal = { g: 'walk', x: e.x, y: e.y, why: 'seek' };
         break;
       case 'scan':
         if (e.who !== this.id && me.alive) this.mem.cleared.add(e.who);
@@ -225,15 +264,18 @@ export class Brain {
     if (me.vent && this.goal?.g !== 'vent') this.goal = { g: 'vent', vent: me.vent, stage: 2, until: g.time + 2 };
     if (!me.alive) {
       if (this.isImp) this.thinkSabotage();
+      else if (me.perk === 'angel') playRole(this);
       if (!this.goal) this.chooseRoutine();
       return;
     }
-    if (this.isImp) this.thinkImpostor();
+    if (fleeBombs(this) || playRole(this)) return;
+    if (this.hostile) this.thinkImpostor();
     else this.thinkCrew();
   }
 
   private reportIfPossible(): boolean {
     const g = this.game, me = this.me;
+    if (me.perk === 'jester') return false;    // a jester likes to be found next to it
     for (const b of g.bodies) {
       const at = this.bodyNoticed.get(b.id);
       if (at === undefined || this.ignoreBodies.has(b.id)) continue;
@@ -267,7 +309,7 @@ export class Brain {
     }
 
     // back away when alone with somebody clearly dangerous
-    if (this.visible.length === 1 && this.mem.score(this.visible[0].id) > 3 && Math.hypot(this.visible[0].x - me.x, this.visible[0].y - me.y) < 190) {
+    if (this.visible.length === 1 && this.suspicion(this.visible[0]) > 3 && Math.hypot(this.visible[0].x - me.x, this.visible[0].y - me.y) < 190) {
       if (this.goal?.g !== 'walk' || this.goal.why !== 'escape') {
         const threat = this.visible[0];
         const far = [...ROOMS].map((r) => roomCenter(r.id)).sort((a, b) =>
@@ -313,7 +355,7 @@ export class Brain {
     const g = this.game, me = this.me;
     const d = (p: Point) => Math.hypot(p.x - me.x, p.y - me.y);
 
-    if (this.isImp && me.alive) {
+    if (this.hostile && me.alive) {
       // pretend: walk to a plausible task and stand there
       const fakes = STATIONS.filter((s) => s.type !== 'scan' && d(s) > 200);
       fakes.sort((a, b) => d(a) + this.rng.range(0, 1500) - (d(b) + this.rng.range(0, 1500)));
@@ -323,8 +365,8 @@ export class Brain {
     // stick with someone for a while
     const careful = (me.personality === 'nervous' || me.personality === 'friendly' ? 0.22 : me.personality === 'veteran' ? 0.14 : 0.04) + this.game.knownDead.size * 0.07;
     if (me.alive && this.visible.length && this.rng.chance(careful)) {
-      const buddy = [...this.visible].sort((a, b) => this.mem.score(a.id) - this.mem.score(b.id))[0];
-      if (this.mem.score(buddy.id) < 0.8) { this.goal = { g: 'follow', target: buddy.id, until: g.time + this.rng.range(5, 10) }; return; }
+      const buddy = this.visible.find((p) => p.id === me.love) ?? [...this.visible].sort((a, b) => this.suspicion(a) - this.suspicion(b))[0];
+      if (this.suspicion(buddy) < 0.8) { this.goal = { g: 'follow', target: buddy.id, until: g.time + this.rng.range(5, 10) }; return; }
     }
     if (me.alive && this.rng.chance(0.07)) { this.goal = { g: 'idle', until: g.time + this.rng.range(0.4, 1.6) }; return; }
 
@@ -350,7 +392,7 @@ export class Brain {
     const looking = (x: number, y: number, aim: number) => !g.flashlight || inCone(x, y, aim, t.x, t.y);
     let risk = 0;
     for (const p of g.players) {
-      if (p.id === this.id || p.id === t.id || !p.alive || p.role === 'imp') continue;
+      if (p.id === this.id || p.id === t.id || !p.alive || (this.isImp && p.role === 'imp') || p.id === this.me.love) continue;
       if (this.visible.includes(p)) {
         const d = Math.hypot(p.x - t.x, p.y - t.y);
         if (d < reach && g.nav.los(p.x, p.y, t.x, t.y)) risk += looking(p.x, p.y, p.aim) ? 1 : 0.25;
@@ -360,7 +402,8 @@ export class Brain {
         if (seen && now - seen.t1 < 3.5 && Math.hypot(seen.x - t.x, seen.y - t.y) < 300) risk += dark ? 0.1 : g.flashlight ? 0.2 : 0.4;
       }
     }
-    return risk;
+    // in a borrowed or jammed suit, being seen matters much less
+    return this.me.disguise !== null || g.camoLeft > 0 ? risk * 0.35 : risk;
   }
 
   private thinkImpostor() {
@@ -373,7 +416,7 @@ export class Brain {
       const at = this.bodyNoticed.get(b.id);
       if (at === undefined || g.time < at || this.ignoreBodies.has(b.id) || !g.canSeePoint(me, b.x, b.y)) continue;
       this.ignoreBodies.add(b.id);
-      const othersNear = this.visible.some((p) => p.role === 'crew' && Math.hypot(p.x - b.x, p.y - b.y) < 260);
+      const othersNear = this.visible.some((p) => this.prey(p) && Math.hypot(p.x - b.x, p.y - b.y) < 260);
       if (othersNear && Math.hypot(b.x - me.x, b.y - me.y) <= REPORT_RANGE && this.rng.chance(0.55) && g.action(this.id, { t: 'report', body: b.id })) return;
       this.planEscape();
       return;
@@ -395,24 +438,30 @@ export class Brain {
     }
     const justStruck = g.bodies.some((q) => g.time - q.time < 7);
     if (me.killCd <= 0 && g.time >= this.huntFrom && !justStruck) {
-      const crewLeft = g.living().filter((p) => p.role === 'crew').length;
-      const winsNow = g.living().filter((p) => p.role === 'imp').length >= crewLeft - 1;
+      const crewLeft = g.living().filter((p) => this.prey(p)).length;
+      const winsNow = this.isImp ? g.living().filter((p) => p.role === 'imp').length >= crewLeft - 1 : crewLeft <= 2;
       let best: Player | null = null, bestV = Infinity;
       for (const t of this.visible) {
-        if (t.role === 'imp' || t.vent) continue;
+        if (!this.prey(t) || t.vent) continue;
         const risk = winsNow ? 0 : this.witnessRisk(t);
         if (risk > this.skill.care) continue;
-        const v = Math.hypot(t.x - me.x, t.y - me.y) + risk * 200;
+        // a bounty hunter wants the mark, and the snitch has to go before talking
+        const wanted = (me.perk === 'bounty' && me.mark === t.id) || g.snitchWarned.has(t.id);
+        const v = Math.hypot(t.x - me.x, t.y - me.y) + risk * 200 - (wanted ? 320 : 0);
         if (v < bestV) { bestV = v; best = t; }
       }
       if (best) {
-        if (Math.hypot(best.x - me.x, best.y - me.y) <= KILL_RANGE && g.nav.los(me.x, me.y, best.x, best.y)) {
+        if (Math.hypot(best.x - me.x, best.y - me.y) <= this.killRange && g.nav.los(me.x, me.y, best.x, best.y)) {
           if (!this.killAt) {
             this.killAt = g.time + this.reaction() * 0.6;
             // by flashlight a careful killer checks behind first
             if (g.flashlight && g.settings.difficulty !== 'easy') { this.glance(Math.PI, 0.3); this.killAt = Math.max(this.killAt, g.time + 0.5); }
           }
-          if (g.time >= this.killAt) { this.killAt = 0; g.action(this.id, { t: 'kill', target: best.id }); }
+          if (g.time >= this.killAt) {
+            this.killAt = 0;
+            // a bite shows no body yet, so remember to leave on our own
+            if (g.action(this.id, { t: 'kill', target: best.id }) && me.perk === 'vampire') this.planEscape();
+          }
         } else this.killAt = 0;
         if (this.goal?.g !== 'follow' || this.goal.target !== best.id) this.goal = { g: 'follow', target: best.id, until: g.time + 6 };
         return;
@@ -420,26 +469,26 @@ export class Brain {
       this.killAt = 0;
       // nobody suitable in sight: go where someone was last alone
       if (!this.visible.length && (!this.goal || this.goal.g === 'fake' && this.rng.chance(0.08))) {
-        const lead = g.living().filter((p) => p.role === 'crew').map((p) => this.mem.lastSeen(p.id)).filter((s) => s && s.withIds.size === 0 && g.time - s.t1 < 20);
+        const lead = g.living().filter((p) => this.prey(p)).map((p) => this.mem.lastSeen(p.id)).filter((s) => s && s.withIds.size === 0 && g.time - s.t1 < 20);
         if (lead.length) { const s = this.rng.pick(lead)!; this.goal = { g: 'walk', x: s.x, y: s.y, why: 'seek' }; return; }
         const st = this.rng.pick(STATIONS.filter((q) => q.room !== 'atrium'));
         // in the dark, standing around waiting finds nobody
         this.goal = g.flashlight ? { g: 'walk', x: st.x, y: st.y, why: 'seek' } : { g: 'fake', st, until: 0 };
         return;
       }
-    } else if (me.killCd < 6 && this.visible.length === 1 && this.visible[0].role === 'crew' && this.rng.chance(0.1)) {
+    } else if (me.killCd < 6 && this.visible.length === 1 && this.prey(this.visible[0]) && this.rng.chance(0.1)) {
       this.goal = { g: 'follow', target: this.visible[0].id, until: g.time + me.killCd };
       return;
     }
     if (!this.goal) this.chooseRoutine();
   }
 
-  private planEscape() {
+  planEscape() {
     const g = this.game, me = this.me;
     if (!me.alive) return;
     const d = (p: Point) => Math.hypot(p.x - me.x, p.y - me.y);
     const near = VENTS.filter((v) => d(v) < 300).sort((a, b) => d(a) - d(b))[0];
-    if (near && this.rng.chance(this.skill.vent)) { this.goal = { g: 'vent', vent: near.id, stage: 0, until: g.time + 6 }; return; }
+    if (near && this.isImp && g.settings.vents && this.rng.chance(this.skill.vent)) { this.goal = { g: 'vent', vent: near.id, stage: 0, until: g.time + 6 }; return; }
     const far = STATIONS.filter((s) => d(s) > 450 && s.type !== 'scan').sort((a, b) => d(a) - d(b)).slice(0, 8);
     this.goal = { g: 'fake', st: this.rng.pick(far), until: 0 };
   }
@@ -507,7 +556,7 @@ export class Brain {
         const seen = this.mem.lastSeen(t.id);
         if (!seen) { this.goal = null; break; }
         const visible = this.visible.includes(t);
-        const keep = this.isImp && me.killCd <= 0 ? KILL_RANGE * 0.7 : 85;
+        const keep = (this.hostile || me.perk === 'sheriff') && me.killCd <= 0 ? this.killRange * 0.7 : 85;
         if (this.moveTo(visible ? t.x : seen.x, visible ? t.y : seen.y, dt, keep) && !visible) this.goal = null;
         break;
       }

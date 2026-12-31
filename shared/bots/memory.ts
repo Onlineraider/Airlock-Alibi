@@ -49,7 +49,7 @@ export interface Sighting {
 
 export interface Evidence { why: Why; w: number; room?: string; t: number; meeting: number; }
 
-const HARD: Why[] = ['kill', 'vent'];
+const HARD: Why[] = ['kill', 'powers', 'sensed'];
 
 export class Memory {
   sightings = new Map<number, Sighting[]>();
@@ -123,7 +123,13 @@ export class Memory {
   }
 
   certain(id: number): boolean {
-    return (this.evidence.get(id) ?? []).some((e) => HARD.includes(e.why));
+    // a vent is proof only while it carries full weight (no mechanics about)
+    return (this.evidence.get(id) ?? []).some((e) => HARD.includes(e.why) || (e.why === 'vent' && e.w >= 8));
+  }
+
+  /** A vent turned out to have an innocent explanation. */
+  excuseVent(id: number) {
+    for (const e of this.evidence.get(id) ?? []) if (e.why === 'vent') e.w = Math.min(e.w, 0.6);
   }
 
   strongest(id: number): Evidence | undefined {
@@ -133,7 +139,7 @@ export class Memory {
   /** Circumstantial evidence fades; things seen with own eyes do not. */
   decay() {
     for (const list of this.evidence.values()) {
-      for (const e of list) if (!HARD.includes(e.why)) e.w *= e.why === 'heard' || e.why === 'rumor' ? 0.4 : 0.75;
+      for (const e of list) if (!HARD.includes(e.why) && !(e.why === 'vent' && e.w >= 8)) e.w *= e.why === 'heard' || e.why === 'rumor' ? 0.4 : 0.75;
     }
   }
 }

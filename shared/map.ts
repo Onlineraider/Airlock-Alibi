@@ -158,8 +158,8 @@ export const FIX_STATIONS: FixStation[] = [
 ];
 
 export const BUTTON = { x: 42 * TILE, y: 11 * TILE, range: 122 };
-export const SPAWNS: { x: number; y: number }[] = Array.from({ length: 12 }, (_, i) => {
-  const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+export const SPAWNS: { x: number; y: number }[] = Array.from({ length: 16 }, (_, i) => {
+  const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
   return { x: 42 * TILE + Math.cos(a) * 140, y: 11 * TILE + Math.sin(a) * 135 };
 });
 

@@ -1,8 +1,8 @@
 // Keyboard plus a floating virtual joystick for touch screens.
 
-export type Key = 'use' | 'kill' | 'report' | 'vent' | 'sabotage' | 'map' | 'menu' | 'view';
+export type Key = 'use' | 'kill' | 'report' | 'vent' | 'sabotage' | 'map' | 'menu' | 'view' | 'ability';
 
-const KEYS: Record<string, Key> = { KeyE: 'use', Space: 'use', KeyQ: 'kill', KeyR: 'report', KeyV: 'vent', KeyF: 'sabotage', Tab: 'map', KeyM: 'map', Escape: 'menu', KeyC: 'view' };
+const KEYS: Record<string, Key> = { KeyE: 'use', Space: 'use', KeyQ: 'kill', KeyR: 'report', KeyV: 'vent', KeyF: 'sabotage', Tab: 'map', KeyM: 'map', Escape: 'menu', KeyC: 'view', KeyG: 'ability' };
 
 export class Input {
   private held = new Set<string>();

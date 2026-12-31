@@ -2,7 +2,7 @@
 // characters, particles and line-of-sight lighting.
 import { CONE_HALF, CONE_NEAR } from '../../shared/sight';
 import type { View } from '../../shared/types';
-import { COLORS } from '../../shared/constants';
+import { BOMB_RADIUS, COLORS } from '../../shared/constants';
 import { BUTTON, CORRIDORS, DOORS, FIX_STATIONS, ROOMS, STATIONS, TILE, VENTS, WORLD_H, WORLD_W, roomName, vent } from '../../shared/map';
 import { baseGrid, WALL } from '../../shared/nav';
 import { GRID_H, GRID_W } from '../../shared/map';
@@ -34,10 +34,17 @@ export interface Frame {
   /** By flashlight: the direction the cone points. Null or absent: all around. */
   aim?: number | null;
   targetId: number | null;
+  /** Places that show through walls: pings, alarms, a tagged player. */
+  beacons?: { x: number; y: number; color: string }[];
   focus?: { x: number; y: number; zoom: number } | null;  // attract mode camera
   onStep?: (x: number, y: number, self: boolean) => void;
   cinematic?: boolean;                                    // no darkness, no names
 }
+
+/** What the viewer knows about somebody, shown next to their name. */
+export const TAGS: Record<NonNullable<View['players'][number]['tag']>, [icon: string, color: string]> = {
+  love: ['❤', '#ff8fd0'], target: ['◎', '#ff5a6a'], shield: ['✚', '#7df3ff'], snitch: ['✎', '#ffb000'], mark: ['⌖', '#ffd45e'], gag: ['⊘', '#c3cbe0'],
+};
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
@@ -177,7 +184,7 @@ export class Renderer {
   }
 
   moodOf(v: View, id: number, x: number, y: number): Mood {
-    if (v.phase === 'over' && v.over) return v.over.roles[id] === v.over.winner ? 'happy' : 'shock';
+    if (v.phase === 'over' && v.over) return v.over.winners.includes(id) ? 'happy' : 'shock';
     if (v.bodies.some((b) => Math.hypot(b.x - x, b.y - y) < 130)) return 'shock';
     return v.sabotage?.kind === 'reactor' || v.sabotage?.kind === 'oxygen' ? 'shock' : 'idle';
   }
@@ -246,6 +253,8 @@ export class Renderer {
       c.save(); c.translate(b.x, b.y); drawBody(c, b.color, f.time, b.look); c.restore();
     }
 
+    this.drawBombs(f, onScreen);
+
     // characters, drawn back to front
     const list: { id: number; y: number; draw: () => void }[] = [];
     for (const { p, a, self, dead, moving } of this.updateActors(f, dt)) {
@@ -292,7 +301,8 @@ export class Renderer {
     const p = v.players.find((q) => q.id === id)!;
     c.save();
     c.translate(a.x, a.y + 15);
-    c.globalAlpha = a.vis;
+    // a vanished phantom is faint to those who may know
+    c.globalAlpha = a.vis * (p.faded ? 0.34 : 1);
     if (dead) drawGhost(c, p.color, f.time, a.facing, p.look);
     else {
       const mood = this.moodOf(v, id, a.x, a.y);
@@ -333,7 +343,8 @@ export class Renderer {
     for (const p of v.players) {
       const a = this.actors.get(p.id);
       const self = p.id === v.you.id;
-      if (!a || p.left || (!self && !p.visible) || (self && v.you.vent)) continue;
+      // jammed suits carry no names
+      if (!a || p.left || v.camo || (!self && !p.visible) || (self && v.you.vent)) continue;
       const x = (a.x - this.cam.x) * zoom + this.w / 2 + sx;
       // tall hats push the name up
       const hat = unpackLook(p.look).hat;
@@ -341,12 +352,19 @@ export class Renderer {
       const y = (a.y - 68 - rise - this.cam.y) * zoom + this.h / 2 + sy;
       if (x < -60 || x > this.w + 60 || y < -20 || y > this.h + 20) continue;
       const imp = p.imp && !(self && v.over);
-      c.globalAlpha = a.vis * ((self ? !v.you.alive : !p.alive) ? 0.6 : 1);
+      c.globalAlpha = a.vis * ((self ? !v.you.alive : !p.alive) ? 0.6 : p.faded ? 0.45 : 1);
       c.lineWidth = 3.5;
       c.strokeStyle = 'rgba(5,8,18,.85)';
       c.strokeText(p.name, x, y);
       c.fillStyle = imp ? '#ff7a88' : self ? '#ffd45e' : '#fff';
       c.fillText(p.name, x, y);
+      if (p.tag) {
+        const [mark, color] = TAGS[p.tag];
+        const tx = x - c.measureText(p.name).width / 2 - 10;
+        c.strokeText(mark, tx, y);
+        c.fillStyle = color;
+        c.fillText(mark, tx, y);
+      }
       if (p.isBot) {
         // small chip so humans and bots are never confused
         const w = c.measureText(p.name).width;
@@ -358,6 +376,28 @@ export class Renderer {
       }
     }
     c.globalAlpha = 1;
+  }
+
+  private drawBombs(f: Frame, onScreen: (x: number, y: number, pad?: number) => boolean) {
+    const c = this.ctx;
+    for (const b of f.view.bombs) {
+      if (!onScreen(b.x, b.y, BOMB_RADIUS)) continue;
+      // the faster it blinks, the less time is left
+      const on = Math.sin(f.time * (6 + Math.max(0, 6 - b.left) * 4)) > 0;
+      c.save();
+      c.translate(b.x, b.y);
+      c.fillStyle = 'rgba(255,70,60,.1)'; c.strokeStyle = `rgba(255,90,70,${on ? 0.9 : 0.45})`;
+      c.lineWidth = 3; c.setLineDash([14, 10]); c.lineDashOffset = -f.time * 24;
+      c.beginPath(); c.arc(0, 0, BOMB_RADIUS, 0, Math.PI * 2); c.fill(); c.stroke(); c.setLineDash([]);
+      c.fillStyle = '#171a26'; c.strokeStyle = '#05070f'; c.lineWidth = 3;
+      c.beginPath(); c.arc(0, 0, 14, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.fillStyle = on ? '#ff4d3d' : '#5a1f22';
+      c.beginPath(); c.arc(0, -4, 5, 0, Math.PI * 2); c.fill();
+      c.font = '800 16px "Oxanium", system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.lineWidth = 4; c.strokeStyle = '#05070f'; c.strokeText(String(Math.ceil(b.left)), 0, -30);
+      c.fillStyle = '#fff'; c.fillText(String(Math.ceil(b.left)), 0, -30);
+      c.restore();
+    }
   }
 
   private drawMachines(f: Frame, onScreen: (x: number, y: number, pad?: number) => boolean) {

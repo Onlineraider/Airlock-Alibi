@@ -3,7 +3,7 @@
 // Neither gets to know more than a human in the same seat.
 import type { GameEvent, Player } from '../types';
 import { ROOMS, STATIONS, VENTS, roomAt, roomCenter, vent } from '../map';
-import { KILL_RANGE, VENT_RANGE } from '../constants';
+import { VENT_RANGE } from '../constants';
 import type { Point } from '../nav';
 import { Brain } from './brain';
 
@@ -11,7 +11,7 @@ interface Trace { x: number; y: number; t: number; }
 
 export class HideBrain extends Brain {
   private threat: Trace | null = null;      // hider: where the seeker was last seen
-  private prey: (Trace & { id: number }) | null = null;
+  private quarry: (Trace & { id: number }) | null = null;
   private lead: Trace | null = null;        // seeker: something heard or pinged
   private searched = new Map<string, number>();
   private reactAt = 0;
@@ -26,7 +26,7 @@ export class HideBrain extends Brain {
   override onEvent(e: GameEvent) {
     if (e.type === 'final') { this.drop(); return; }
     if (e.type === 'kill') {
-      if (e.killer === this.id) { this.goal = null; this.prey = null; this.lead = null; }
+      if (e.killer === this.id) { this.goal = null; this.quarry = null; this.lead = null; }
       else if (e.victim !== this.id && !this.isImp) { this.threat = { x: e.x, y: e.y, t: this.game.time }; this.drop(); }
     }
   }
@@ -59,11 +59,11 @@ export class HideBrain extends Brain {
     const seen = this.visible.filter((p) => p.role === 'crew');
     if (seen.length) {
       // stick to one target instead of zigzagging between two
-      const cur = seen.find((p) => p.id === this.prey?.id);
+      const cur = seen.find((p) => p.id === this.quarry?.id);
       const near = [...seen].sort((a, b) => dist(a) - dist(b))[0];
       const t = cur && dist(cur) < dist(near) + 90 ? cur : near;
-      if (!this.prey || this.prey.id !== t.id) this.reactAt = now + this.reaction() * 0.7;
-      this.prey = { id: t.id, x: t.x, y: t.y, t: now };
+      if (!this.quarry || this.quarry.id !== t.id) this.reactAt = now + this.reaction() * 0.7;
+      this.quarry = { id: t.id, x: t.x, y: t.y, t: now };
       if (this.goal?.g !== 'follow' || this.goal.target !== t.id) this.goal = { g: 'follow', target: t.id, until: now + 8 };
       else this.goal.until = now + 8;
       return;
@@ -79,7 +79,7 @@ export class HideBrain extends Brain {
       this.lead = { x: p.x, y: p.y, t: now };
     }
     if (this.goal?.g === 'follow') return;   // finish walking to where the prey vanished
-    for (const trace of [this.prey, this.lead]) {
+    for (const trace of [this.quarry, this.lead]) {
       if (!trace || now - trace.t > 6) continue;
       if (dist(trace) < 40) { trace.t = 0; continue; }
       if (this.goal?.g !== 'walk' || Math.hypot(this.goal.x - trace.x, this.goal.y - trace.y) > 80) this.goal = { g: 'walk', x: trace.x, y: trace.y, why: 'seek' };
@@ -103,7 +103,7 @@ export class HideBrain extends Brain {
     const g = this.game, me = this.me;
     if (me.killCd > 0 || g.held(me) || g.time < this.reactAt) return;
     for (const p of this.visible) {
-      if (p.role === 'crew' && p.alive && !p.vent && Math.hypot(p.x - me.x, p.y - me.y) <= KILL_RANGE && g.action(this.id, { t: 'kill', target: p.id })) return;
+      if (p.role === 'crew' && p.alive && !p.vent && Math.hypot(p.x - me.x, p.y - me.y) <= this.killRange && g.action(this.id, { t: 'kill', target: p.id })) return;
     }
   }
 
@@ -124,7 +124,7 @@ export class HideBrain extends Brain {
 
     // heart pounding but nothing in sight
     const danger = g.dangerFor(me);
-    if (danger >= 3 && now >= this.replanAt && this.rng.chance(0.1 * this.caution)) {
+    if (danger > 0.94 && now >= this.replanAt && this.rng.chance(0.1 * this.caution)) {
       this.replanAt = now + 4;
       const v = this.ventNearby(110);
       if (v && this.rng.chance(this.skill.vent * 0.7)) { this.drop(); this.goal = { g: 'vent', vent: v, stage: 0, until: now + 3 }; return; }

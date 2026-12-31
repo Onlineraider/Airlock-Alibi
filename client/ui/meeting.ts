@@ -7,9 +7,10 @@ import { audio } from '../audio';
 import { prefs } from '../prefs';
 import { t, type Key } from '../i18n';
 import { paintPortrait, type Mood } from '../render/chars';
+import { TAGS } from '../render/renderer';
 import { button, h } from './dom';
 
-interface Card { el: HTMLElement; face: HTMLCanvasElement; vote: HTMLElement; votes: HTMLElement; badge: HTMLElement; talk: number; accused: number; lastMood: string; }
+interface Card { el: HTMLElement; face: HTMLCanvasElement; vote: HTMLElement; votes: HTMLElement; badge: HTMLElement; tag: HTMLElement; talk: number; accused: number; lastMood: string; }
 
 /** People this player has silenced; lasts until they leave the lobby. */
 const muted = new Set<number>();
@@ -47,7 +48,8 @@ export class MeetingUI {
     this.picker = h('div', { class: 'picker', hidden: true });
     this.skip = button(t('skipVote'), () => this.pick(-1), 'key skip');
     this.skipVotes = h('div', { class: 'chips' });
-    const grid = h('div', { class: 'cards' });
+    // a full station has 15 seats: smaller cards then
+    const grid = h('div', { class: `cards${view.players.filter((p) => !p.left).length > 10 ? ' many' : ''}` });
 
     for (const p of view.players) {
       if (p.left) continue;
@@ -56,6 +58,7 @@ export class MeetingUI {
       const votes = h('div', { class: 'chips' });
       const vote = h('div', { class: 'confirm', hidden: true });
       const badge = h('span', { class: 'badge' });
+      const tag = h('i', { class: 'tag', 'aria-hidden': 'true' });
       const you = p.id === view.you.id;
       const el = h('div', {
         class: `card${p.alive ? '' : ' dead'}${you ? ' you' : ''}${p.imp ? ' imp' : ''}`,
@@ -64,13 +67,13 @@ export class MeetingUI {
         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.pick(p.id); },
       }, face,
         h('div', { class: 'who' },
-          h('b', {}, p.name),
+          h('b', {}, tag, p.name),
           h('small', {}, [you ? t('you') : p.isBot ? t('bot') : t('human'), !p.alive ? t('dead') : '', m.caller === p.id ? '📣' : ''].filter(Boolean).join(' '))),
         badge, votes, vote);
       if (!you && !p.isBot) el.appendChild(this.muteButton(p));
       el.style.setProperty('--c', COLORS[p.color].hex);
       grid.appendChild(el);
-      this.cards.set(p.id, { el, face, vote, votes, badge, talk: 0, accused: 0, lastMood: '' });
+      this.cards.set(p.id, { el, face, vote, votes, badge, tag, talk: 0, accused: 0, lastMood: '' });
     }
 
     const quick = h('div', { class: 'quick' });
@@ -92,6 +95,15 @@ export class MeetingUI {
 
     const form = h('form', { class: 'chat-form', onsubmit: (e: Event) => { e.preventDefault(); this.say(this.input.value); this.input.value = ''; } },
       this.input, h('button', { class: 'key small', type: 'submit' }, t('send')));
+
+    // somebody stuffed a sock in your suit radio
+    if (view.you.gagged && view.you.alive) {
+      this.input.disabled = true;
+      this.input.placeholder = '🤐';
+      quick.hidden = true;
+      form.querySelector('button')!.disabled = true;
+      this.log.appendChild(h('p', { class: 'gag-note' }, t('gaggedNote')));
+    }
 
     this.el = h('div', { class: `meeting${view.you.alive ? '' : ' ghost'}` },
       h('header', {}, this.title, h('div', { class: 'clock' }, this.phaseLabel, this.timer, h('div', { class: 'timebar' }, this.timerBar))),
@@ -202,6 +214,8 @@ export class MeetingUI {
       c.badge.textContent = voted && view.phase !== 'result' ? t('voted') : '';
       const p = view.players.find((q) => q.id === id);
       c.el.classList.toggle('dead', !p?.alive);
+      const [mark, color] = p?.tag ? TAGS[p.tag] : ['', ''];
+      if (c.tag.textContent !== mark) { c.tag.textContent = mark; c.tag.style.color = color; }
     }
     for (const msg of m.chat) {
       if (this.seenChat.has(msg.id)) continue;
@@ -237,14 +251,25 @@ export class MeetingUI {
   private showResult() {
     const m = this.view.meeting!;
     let delay = 0;
-    for (const [voter, target] of Object.entries(m.votes)) {
-      const p = this.view.players.find((q) => q.id === Number(voter));
-      if (!p) continue;
-      const chip = h('span', { class: 'vchip', title: p.name });
-      chip.style.background = COLORS[p.color].hex;
+    const drop = (target: number, title: string, color: string, extra = '') => {
+      const chip = h('span', { class: `vchip${extra}`, title });
+      chip.style.background = color;
       chip.style.animationDelay = `${(delay += 0.14)}s`;
       (target === -1 ? this.skipVotes : this.cards.get(target)?.votes)?.appendChild(chip);
       window.setTimeout(() => audio.blip(Math.floor(delay * 3) % 6), delay * 1000);
+    };
+    if (m.tally) {
+      // secret ballot: only how many, never who
+      for (const [target, n] of Object.entries(m.tally)) {
+        for (let i = 0; i < n; i++) drop(Number(target), t('anonTally', { n }), '#aab3cc');
+      }
+    } else {
+      for (const [voter, target] of Object.entries(m.votes)) {
+        const p = this.view.players.find((q) => q.id === Number(voter));
+        if (!p) continue;
+        drop(target, p.name, COLORS[p.color].hex);
+        if (m.heavy?.includes(p.id)) drop(target, `${p.name} (${t('double')})`, COLORS[p.color].hex, ' double');
+      }
     }
     if (m.ejected !== null) this.cards.get(m.ejected)?.el.classList.add('out');
   }

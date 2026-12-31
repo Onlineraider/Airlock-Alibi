@@ -31,7 +31,7 @@ export function playMatch(opts: { seed: number; players: number; impostors: numb
     if (opts.keepChat && e.type === 'meeting') res.chat.push(`--- meeting (${e.reason}) called by ${game.player(e.caller)!.name}${e.bodyRoom ? ' body in ' + e.bodyRoom : ''} @${game.time.toFixed(0)}s`);
     if (opts.keepChat && e.type === 'chat') res.chat.push(`${game.player(e.msg.from)!.name}${game.player(e.msg.from)!.role === 'imp' ? '*' : ''}: ${e.msg.text}`);
     if (opts.keepChat && e.type === 'eject') res.chat.push(`=> ejected ${e.id === null ? 'nobody' : game.player(e.id)!.name + ' (' + game.player(e.id)!.role + ')'}`);
-    if (opts.keepChat && e.type === 'kill') res.chat.push(`(kill ${game.player(e.killer)!.name} -> ${game.player(e.victim)!.name} @${game.time.toFixed(0)}s)`);
+    if (opts.keepChat && e.type === 'kill') res.chat.push(`(kill ${game.player(e.killer)?.name ?? 'unknown'} -> ${game.player(e.victim)!.name} @${game.time.toFixed(0)}s)`);
   });
   const dt = 0.05;
   const track = new Map<number, { x: number; y: number; t: number }>();

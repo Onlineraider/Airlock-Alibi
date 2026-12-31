@@ -3,8 +3,9 @@
 import type { Lang, Personality } from '../types';
 import type { Rng } from '../rng';
 import { roomName } from '../map';
+import { roleDef, type RoleId } from '../roles';
 
-export type Why = 'kill' | 'vent' | 'near_body' | 'left_room' | 'last_with' | 'fake_task' | 'lied' | 'false_claim' | 'quiet' | 'pushed' | 'gut' | 'heard' | 'rumor' | 'near_scene';
+export type Why = 'powers' | 'sensed' | 'kill' | 'vent' | 'near_body' | 'left_room' | 'last_with' | 'fake_task' | 'lied' | 'false_claim' | 'quiet' | 'pushed' | 'gut' | 'heard' | 'rumor' | 'near_scene';
 
 export type Stmt =
   | { k: 'found'; room: string; victim: number }
@@ -12,6 +13,10 @@ export type Stmt =
   | { k: 'where'; room: string; withId?: number }
   | { k: 'sawKill'; target: number; victim?: number; room?: string }
   | { k: 'sawVent'; target: number; room?: string }
+  | { k: 'sawPowers'; target: number; room?: string }
+  | { k: 'knows'; target: number }
+  | { k: 'claim'; role: RoleId }
+  | { k: 'clue'; light: boolean; hat: boolean }
   | { k: 'sawAt'; target: number; room: string }
   | { k: 'lastWith'; target: number; victim: number; room: string }
   | { k: 'accuse'; target: number; why?: Why; room?: string }
@@ -39,6 +44,14 @@ type Bank = Record<string, string[]>;
 
 // {p} player, {v} victim, {in} "in the reactor", {r} room name
 const EN: Bank = {
+  sawPowers: ['{p} just did something only an impostor can do, {in}', 'i saw {p} use a power {in}. it\'s them', '{p} is NOT crew, i watched the trick {in}', 'vote {p}. saw their power with my own eyes'],
+  knows: ['i checked {p}. they are not one of us', '{p} is hostile. my ability says so', 'trust me on this, i know {p} is bad', 'i have proof: {p}'],
+  claim: ['i\'m the {role}, that\'s allowed', 'relax, i\'m a {role}', 'yes, because i\'m the {role}'],
+  clue: ['clue from the body: the culprit has a {light} suit and {hat}', 'detective here: {light} suit, {hat}'],
+  'accuse.powers': ['{p} used impostor powers', 'i saw what {p} can do. not crew'],
+  'accuse.sensed': ['i know {p} is hostile', '{p}. i checked'],
+  'why.powers': ['because i SAW {p} use a power', '{p} did something crew can\'t do'],
+  'why.sensed': ['my ability showed it. {p} is bad', 'i checked {p} myself'],
   found: ['body {in}', 'found {v} dead {in}', '{v} is down, {in}', 'i just found {v} {in}', 'dead body {in}. it\'s {v}'],
   'called.none': ['i called it because something feels off', 'just want to compare notes', 'who was where? let\'s sort this out'],
   'called.target': ['i called this because of {p}', 'listen, we need to talk about {p}', 'emergency because {p} is acting weird'],
@@ -97,6 +110,14 @@ const EN: Bank = {
 };
 
 const DE: Bank = {
+  sawPowers: ['{p} hat gerade was gemacht, das nur Saboteure können, {in}', 'hab gesehen wie {p} {in} eine Fähigkeit benutzt hat', '{p} ist NICHT Crew, ich hab den Trick {in} gesehen', 'votet {p}, das hab ich mit eigenen Augen gesehen'],
+  knows: ['ich hab {p} geprüft, die Person ist nicht sauber', '{p} ist böse, das sagt meine Fähigkeit', 'glaubt mir, {p} gehört nicht zu uns', 'ich hab Gewissheit: {p}'],
+  claim: ['ich bin {role}, ich darf das', 'ganz ruhig, ich bin {role}', 'ja, weil ich {role} bin'],
+  clue: ['Spur an der Leiche: Anzug {light}, {hat}', 'Ermittler hier: {light}er Anzug, {hat}'],
+  'accuse.powers': ['{p} hat Saboteur-Fähigkeiten benutzt', 'ich hab gesehen was {p} kann. keine Crew'],
+  'accuse.sensed': ['ich weiß, dass {p} böse ist', '{p}. hab ich geprüft'],
+  'why.powers': ['weil ich GESEHEN habe, wie {p} eine Fähigkeit nutzt', '{p} hat was gemacht, das die Crew nicht kann'],
+  'why.sensed': ['meine Fähigkeit hat es gezeigt. {p} ist böse', 'ich hab {p} selbst geprüft'],
   found: ['Leiche {in}', 'hab {v} tot {in} gefunden', '{v} liegt {in}', 'gerade {v} {in} gefunden', 'Leiche {in}, es ist {v}'],
   'called.none': ['ich hab gedrückt, irgendwas stimmt nicht', 'lasst uns mal kurz abgleichen', 'wer war wo? klären wir das'],
   'called.target': ['ich hab wegen {p} gedrückt', 'leute, wir müssen über {p} reden', 'Notfall, {p} verhält sich komisch'],
@@ -204,8 +225,16 @@ export function render(s: Stmt, ctx: SayContext): string {
     .replaceAll('{v}', anyS.victim === undefined ? (ctx.lang === 'de' ? 'jemanden' : 'someone') : ctx.name(anyS.victim))
     .replaceAll('{in}', locative(anyS.room ?? 'hall', ctx.lang))
     .replaceAll('{r}', roomName(anyS.room ?? 'hall', ctx.lang));
+  if (s.k === 'claim') text = text.replaceAll('{role}', roleDef(s.role)[ctx.lang]);
+  if (s.k === 'clue') {
+    const de = ctx.lang === 'de';
+    // "heller Anzug" but "Anzug hell": German needs the stem in one place and the ending in the other
+    text = text.replaceAll('{light}er', s.light ? (de ? 'heller' : 'light') : de ? 'dunkler' : 'dark')
+      .replaceAll('{light}', s.light ? (de ? 'hell' : 'light') : de ? 'dunkel' : 'dark')
+      .replaceAll('{hat}', s.hat ? (de ? 'mit Kopfbedeckung' : 'something on their head') : de ? 'ohne Kopfbedeckung' : 'nothing on their head');
+  }
 
-  const urgent = s.k === 'sawKill' || s.k === 'sawVent';
+  const urgent = s.k === 'sawKill' || s.k === 'sawVent' || s.k === 'sawPowers';
   if (ctx.personality === 'aggressive' && (urgent || s.k === 'accuse' || s.k === 'voteCall') && ctx.rng.chance(0.4)) text += '!!';
   if (ctx.personality === 'nervous' && !urgent && ctx.rng.chance(0.3)) text = (ctx.lang === 'de' ? 'äh, ' : 'um, ') + text;
   if (ctx.personality === 'friendly' && s.k === 'askWhere' && ctx.rng.chance(0.4)) text = (ctx.lang === 'de' ? 'ok ruhig, ' : 'ok calm, ') + text;

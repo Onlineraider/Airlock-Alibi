@@ -26,7 +26,7 @@ async function client(room, hello) {
   await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
   c.send = (m) => ws.readyState === 1 && ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   c.act = (a) => c.send({ t: 'act', a });
-  c.send({ t: 'hello', name: 'P', color: 0, lang: 'en', ...hello });
+  c.send({ t: 'hello', v: 2, name: 'P', color: 0, lang: 'en', ...hello });
   await sleep(250);
   return c;
 }
@@ -40,12 +40,17 @@ async function until(fn, ms) {
 /** Walk in small steps, the way the real client does. */
 async function walk(c, to, within) {
   const goal = { x: to.x, y: to.y };
-  for (let i = 0; i < 60; i++) {
+  let last = null, around = 0, side = 1;
+  for (let i = 0; i < 90; i++) {
     const me = c.view.you;
     const d = Math.hypot(goal.x - me.x, goal.y - me.y);
     if (d < within) break;
-    const k = Math.min(1, 14 / d);
-    c.act({ t: 'move', x: me.x + (goal.x - me.x) * k, y: me.y + (goal.y - me.y) * k, seq: me.posSeq });
+    // the straight line may run into the table: slide around it
+    if (last && Math.hypot(me.x - last.x, me.y - last.y) < 2) { if (around) side = -side; around = 8; }
+    last = { x: me.x, y: me.y };
+    const turn = around > 0 ? (around--, 1.4 * side) : (around = 0);
+    const a = Math.atan2(goal.y - me.y, goal.x - me.x) + turn, step = Math.min(14, d);
+    c.act({ t: 'move', x: me.x + Math.cos(a) * step, y: me.y + Math.sin(a) * step, seq: me.posSeq });
     await sleep(100);
   }
 }
@@ -76,9 +81,9 @@ async function lobbyRules() {
   host.send({ t: 'start' });
   await sleep(300);
   check(host.errors.includes('needPlayers') && !host.view, 'cannot start with two players');
-  host.send({ t: 'settings', settings: { killCooldown: 999, maxPlayers: 6, taskCount: -4 } });
+  host.send({ t: 'settings', settings: { killCooldown: 999, maxPlayers: 6, shortTasks: -4 } });
   await sleep(200);
-  check(host.lobby.settings.killCooldown === 60 && host.lobby.settings.taskCount === 2, 'settings are clamped');
+  check(host.lobby.settings.killCooldown === 60 && host.lobby.settings.shortTasks === 0, 'settings are clamped');
   host.send({ t: 'addBot', fill: true });
   await sleep(300);
   check(host.lobby.players.length === 6 && host.lobby.players.filter((p) => p.isBot).length === 4, 'fill adds bots up to the limit');
@@ -216,7 +221,7 @@ async function humansOnly() {
   imp.act({ t: 'kill', target: victim.you });
   check(await until(() => !victim.view.you.alive, 2000), `takedown works (distance ${Math.round(dist(victim))})`);
   check(await until(() => crew[1].view.bodies.length === 1, 2000), 'the body is seen nearby');
-  await walk(crew[1], victim.view.you, 90);
+  await walk(crew[1], victim.view.you, 45);   // close: the table must not block the view
   crew[1].act({ t: 'report', body: victim.you });
   check(await until(() => cs.every((c) => c.view.meeting), 2000), 'report opens a meeting for everyone');
   check(await until(() => cs.every((c) => c.view.phase === 'vote'), 15000), 'voting opens');

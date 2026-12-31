@@ -20,7 +20,9 @@ import { ITEMS, SLOTS, packLook, randomLook, unpackLook, type Slot } from '../sh
 import { LocalSession, NetSession, fetchLobbies, makeCode } from './session';
 import { Play } from './play';
 import { clearMutes } from './ui/meeting';
-import { button, h, portrait, toast } from './ui/dom';
+import { button, h, portrait, segmented, stepper, toast } from './ui/dom';
+import { TEAM_KEY, openRules, roleName, rolePresetField, rulesSummary } from './ui/rules';
+import { ROLES, type RoleId, type Team } from '../shared/roles';
 import { nativeApp, startHosting, stopHosting, type LanInfo } from './lanhost';
 
 declare global {
@@ -72,7 +74,7 @@ const TOUR = ['atrium', 'reactor', 'bridge', 'cargo', 'garden', 'lab', 'comms', 
 function startAttract() {
   attract = new LocalSession({
     name: 'x', color: 0, look: randomLook(Math.random), rolePref: 'crew', lang: prefs.lang, spectate: true,
-    settings: { ...DEFAULT_SETTINGS, botCount: 9, impostors: 1, killCooldown: 60, emergencyMeetings: 0, taskCount: 8 },
+    settings: { ...DEFAULT_SETTINGS, botCount: 9, impostors: 1, killCooldown: 60, emergencyMeetings: 0, shortTasks: 6 },
   });
 }
 
@@ -147,14 +149,20 @@ function panel(title: string, back: (() => void) | null, { tools, body, foot }: 
   return el;
 }
 
+let sheetClosed: (() => void) | null = null;
+
 function closeSheet() {
   // leaving a text field this way still reports what was typed
   if (modal.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   modal.replaceChildren();
+  const then = sheetClosed;
+  sheetClosed = null;
+  then?.();
 }
 
 /** A window on top of a menu, for everything that would only clutter it. */
 function sheet(title: string, ...children: (Node | null)[]) {
+  sheetClosed = null;
   modal.replaceChildren(h('div', { class: 'overlay sheet', onclick: (e: Event) => { if (e.target === e.currentTarget) closeSheet(); } },
     h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       h('header', {}, h('h2', {}, title), h('div', { class: 'head-tools' }, button(t('done'), closeSheet, 'key small primary'))),
@@ -240,21 +248,6 @@ function jukebox() {
   });
 }
 
-function segmented<T extends string | number | boolean>(label: string, options: [T, string][], value: T, set: (v: T) => void) {
-  const row = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label });
-  const paint = (val: T) => row.replaceChildren(...options.map(([v, text]) =>
-    button(text, () => { set(v); paint(v); }, `chip${v === val ? ' on' : ''}`, { role: 'radio', 'aria-checked': String(v === val) })));
-  paint(value);
-  return h('div', { class: 'field' }, h('span', {}, label), row);
-}
-
-function stepper(label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, format: (v: number) => string = String) {
-  const out = h('output', {}, format(value));
-  const change = (d: number) => { value = Math.round(Math.max(min, Math.min(max, value + d)) * 100) / 100; out.textContent = format(value); set(value); };
-  return h('div', { class: 'field' }, h('span', {}, label),
-    h('div', { class: 'stepper' }, button('−', () => change(-step), 'key small', { 'aria-label': `${label} −` }), out, button('+', () => change(step), 'key small', { 'aria-label': `${label} +` })));
-}
-
 type Tab = 'color' | Slot;
 
 /** Name, suit colour and everything that can be worn. */
@@ -330,30 +323,6 @@ function characterChip(changed: () => void = () => {}) {
   return chip;
 }
 
-/** Rule controls shared between singleplayer setup and the lobby. */
-function ruleFields(s: Settings, set: (p: Partial<Settings>) => void) {
-  const sec = (v: number) => `${v}s`;
-  if (s.mode === 'hide') {
-    return [
-      stepper(t('hideTime'), s.hideTime, 90, 300, 10, (v) => set({ hideTime: v }), sec),
-      stepper(t('hideVents'), s.hideVents, 0, 5, 1, (v) => set({ hideVents: v })),
-      stepper(t('speed'), s.playerSpeed, 0.75, 1.5, 0.25, (v) => set({ playerSpeed: v }), (v) => `${v}×`),
-      stepper(t('tasks'), s.taskCount, 2, 8, 1, (v) => set({ taskCount: v })),
-    ];
-  }
-  return [
-    stepper(t('speed'), s.playerSpeed, 0.75, 1.5, 0.25, (v) => set({ playerSpeed: v }), (v) => `${v}×`),
-    stepper(t('killcd'), s.killCooldown, 10, 60, 5, (v) => set({ killCooldown: v }), sec),
-    stepper(t('tasks'), s.taskCount, 2, 8, 1, (v) => set({ taskCount: v })),
-    stepper(t('discuss'), s.discussionTime, 5, 90, 5, (v) => set({ discussionTime: v }), sec),
-    stepper(t('votetime'), s.votingTime, 20, 180, 10, (v) => set({ votingTime: v }), sec),
-    stepper(t('meetings'), s.emergencyMeetings, 0, 3, 1, (v) => set({ emergencyMeetings: v })),
-    stepper(t('meetcd'), s.emergencyCooldown, 0, 60, 5, (v) => set({ emergencyCooldown: v }), sec),
-    stepper(t('limit'), s.matchLimit, 0, 30, 5, (v) => set({ matchLimit: v }), (v) => (v ? `${v} min` : t('off'))),
-    segmented(t('confirm'), [[true, t('on')], [false, t('off')]], s.confirmEjects, (v) => set({ confirmEjects: v })),
-  ];
-}
-
 /** How a match is seen and how far around: the host's choice. */
 function sightField(s: Settings, set: (p: Partial<Settings>) => void) {
   return segmented<ViewMode>(t('sightMode'), [['2d', t('sight2d')], ['3d', t('sight3d')]], s.view, (v) => set({ view: v }));
@@ -361,6 +330,17 @@ function sightField(s: Settings, set: (p: Partial<Settings>) => void) {
 
 const singleSettings = () => sanitizeSettings(prefs.setup, DEFAULT_SETTINGS);
 let rolePref: RolePref = 'random';
+let wish: RoleId | '' = '';
+
+/** Singleplayer: ask for a particular role. */
+function wishField() {
+  const select = h('select', { 'aria-label': t('wish'), onchange: () => { wish = select.value as RoleId | ''; } },
+    h('option', { value: '' }, t('anyRole')),
+    ...(['crew', 'imp', 'neutral', 'extra'] as Team[]).map((team) => h('optgroup', { label: t(TEAM_KEY[team]) },
+      ...ROLES.filter((r) => r.team === team).map((r) => h('option', { value: r.id }, `${r.icon} ${roleName(r)}`)))));
+  select.value = wish;
+  return h('label', { class: 'field' }, h('span', {}, t('wish')), select);
+}
 
 function setup() {
   show('setup', () => {
@@ -379,14 +359,19 @@ function setup() {
         h('div', {},
           segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode, (v) => { set({ mode: v }); setup(); }),
           sightField(s, set),
-          stepper(t('bots'), s.botCount, 3, 11, 1, (v) => { set({ botCount: v }); if (imps) { const next = impOptions(); imps.replaceWith(next); imps = next; } }),
+          stepper(t('bots'), s.botCount, 3, 14, 1, (v) => { set({ botCount: v }); if (imps) { const next = impOptions(); imps.replaceWith(next); imps = next; } }),
           imps),
         h('div', {},
           segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
-          segmented<RolePref>(t('role'), [['random', t('random')], ['crew', hide ? t('roleHider') : t('crew')], ['imp', hide ? t('roleSeeker') : t('imp')]], rolePref, (v) => (rolePref = v))))],
+          segmented<RolePref>(t('role'), [['random', t('random')], ['crew', hide ? t('roleHider') : t('crew')], ['imp', hide ? t('roleSeeker') : t('imp')]], rolePref, (v) => (rolePref = v)),
+          hide ? null : rolePresetField(s, (p) => { set(p); setup(); }),
+          hide ? null : wishField()))],
       foot: [
-        button(t('allRules'), () => sheet(t('allRules'), ...ruleFields(singleSettings(), set)), 'key'),
-        button(t('start'), () => startLocal(singleSettings(), rolePref), 'key primary big'),
+        button(t('allRules'), () => {
+          openRules({ settings: singleSettings(), set, online: false, open: sheet });
+          sheetClosed = () => { if (shown === 'setup') setup(); };
+        }, 'key'),
+        button(t('start'), () => startLocal(singleSettings(), rolePref, wish || undefined), 'key primary big'),
       ],
     });
     el.classList.add('wide');
@@ -396,8 +381,9 @@ function setup() {
 const myName = () => prefs.name || (prefs.lang === 'de' ? 'Du' : 'You');
 
 function quickPlay() {
-  // the view is the one you last hosted with
-  startLocal(sanitizeSettings({ botCount: 7, impostors: 2, difficulty: 'normal', view: singleSettings().view }), 'random');
+  // view and roles are the ones you last hosted with
+  const { view, roles, maxNeutrals } = singleSettings();
+  startLocal(sanitizeSettings({ botCount: 7, impostors: 2, difficulty: 'normal', view, roles, maxNeutrals }), 'random');
 }
 
 function enterMatch(create: () => Play) {
@@ -423,12 +409,12 @@ function leaveMatch() {
   audio.setTrack('menu');
 }
 
-function startLocal(s: Settings, pref: RolePref) {
+function startLocal(s: Settings, pref: RolePref, wanted?: RoleId) {
   enterMatch(() => {
-    const session = new LocalSession({ name: myName(), color: prefs.color, look: prefs.look, rolePref: pref, settings: s, lang: prefs.lang });
+    const session = new LocalSession({ name: myName(), color: prefs.color, look: prefs.look, rolePref: pref, wish: s.mode === 'hide' ? undefined : wanted, settings: s, lang: prefs.lang });
     return new Play(playRoot, session, renderer, input, {
       quit: () => transition(() => { leaveMatch(); title(); }),
-      again: () => startLocal(s, pref),
+      again: () => startLocal(s, pref, wanted),
       againLabel: t('again'),
     });
   });
@@ -689,10 +675,6 @@ function lobby(session: NetSession, state: LobbyState) {
       li.style.setProperty('--c', COLORS[p.color].hex);
       return li;
     }));
-    const allRules = () => sheet(t('allRules'),
-      stepper(t('maxPlayers'), s.maxPlayers, 4, 12, 1, (v) => set({ maxPlayers: v })),
-      segmented(t('replaceLeavers'), [[true, t('on')], [false, t('off')]], s.botsReplaceLeavers, (v) => set({ botsReplaceLeavers: v })),
-      ...ruleFields(s, set));
     const rules = host
       ? [
         segmented<GameMode>(t('gameMode'), [['classic', t('modeClassic')], ['hide', t('modeHide')]], s.mode ?? 'classic', (v) => set({ mode: v })),
@@ -700,13 +682,10 @@ function lobby(session: NetSession, state: LobbyState) {
         hosting || onLan() ? null : segmented(t('visibility'), [[false, t('private')], [true, t('public')]], s.isPublic, (v) => set({ isPublic: v })),
         s.mode === 'hide' ? null : segmented(t('impostors'), [[1, '1'], [2, '2'], [3, '3']], s.impostors, (v) => set({ impostors: v })),
         segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
-        button(t('allRules'), allRules, 'key small wide-key'),
+        s.mode === 'hide' ? null : rolePresetField(s, set),
+        button(t('allRules'), () => openRules({ settings: s, set, online: true, open: sheet }), 'key small wide-key'),
       ]
-      : [h('ul', { class: 'summary' },
-        ...((s.mode === 'hide'
-          ? [[t('gameMode'), t('modeHide')], [t('sightMode'), t(s.view === '3d' ? 'sight3d' : 'sight2d')], [t('difficulty'), t(s.difficulty)], [t('hideTime'), `${s.hideTime}s`], [t('hideVents'), s.hideVents], [t('tasks'), s.taskCount]]
-          : [[t('gameMode'), t('modeClassic')], [t('sightMode'), t(s.view === '3d' ? 'sight3d' : 'sight2d')], [t('impostors'), s.impostors], [t('difficulty'), t(s.difficulty)], [t('killcd'), `${s.killCooldown}s`], [t('tasks'), s.taskCount], [t('discuss'), `${s.discussionTime}s`], [t('votetime'), `${s.votingTime}s`]]) as [string, string | number][])
-          .map(([k, v]) => h('li', {}, h('span', {}, k), h('b', {}, String(v)))))];
+      : [h('ul', { class: 'summary' }, ...rulesSummary(s).map(([k, v]) => h('li', {}, h('span', {}, k), h('b', {}, String(v)))))];
     const scroll = screen.querySelector('.panel-body')?.scrollTop ?? 0;
     const el = panel(t('lobby'), () => { session.leave(); net = null; if (hosting) endLan(); forgetRoom(); transition(() => multiplayer()); }, {
       tools: [

@@ -1,4 +1,5 @@
 import type { Lang, Settings, Personality } from './types';
+import { cleanRoles } from './roles';
 
 export const PLAYER_RADIUS = 15;
 export const BASE_SPEED = 205;          // world units per second
@@ -17,20 +18,20 @@ export const CRITICAL_TIME = { reactor: 40, oxygen: 45 };
 export const SABOTAGE_COOLDOWN = 28;
 export const DOOR_COOLDOWN = 25;
 export const DOOR_TIME = 10;
+export const KILL_RANGES = { short: 56, medium: 72, long: 104 } as const;
+export const ABILITY_RANGE = 96;          // shield, tag, sense, clean up
+export const BOMB_RADIUS = 125;
+export const SPRINT_SPEED = 1.45;
 
-// hide and seek
-export const HEAD_START = 10;             // the seeker waits this long
-export const FINAL_HUNT = 30;             // length of the last phase
-export const SEEKER_SPEED = 1.0;
-export const SEEKER_FINAL_SPEED = 1.14;
+// hide and seek: distances of the danger meter (walls do not count)
+export const DANGER_FAR = 900;            // beyond this the meter is empty
+export const DANGER_NEAR = 150;           // closer than this it is full
 export const SEEKER_VISION = 270;
 export const HIDER_VISION = 380;
 // more hiders, quicker hands: otherwise a big lobby could never be caught
 export const catchCooldown = (hiders: number) => Math.min(11, Math.max(2.5, 44 / hiders - 0.5));
 export const TASK_CUT_SHARE = 0.3;         // all tasks together can take this much off the clock
 export const TASK_CUT_MAX = 5;            // seconds per task step
-export const VENT_STAY = 7;
-export const PING_EVERY = 8;
 export const PING_SHOWN = 2.2;
 
 export interface ColorDef { hex: string; shade: string; en: string; de: string; words: string[]; }
@@ -48,7 +49,14 @@ export const COLORS: ColorDef[] = [
   { hex: '#4a5266', shade: '#272c3a', en: 'Black', de: 'Schwarz', words: ['black', 'schwarz', 'schwarze', 'schwarzen'] },
   { hex: '#8d6140', shade: '#5a3b25', en: 'Brown', de: 'Braun', words: ['brown', 'braun', 'braune', 'braunen'] },
   { hex: '#a5e65a', shade: '#6ea52e', en: 'Lime', de: 'Limette', words: ['lime', 'limette', 'hellgrün', 'limettengrün'] },
+  { hex: '#8a2846', shade: '#571730', en: 'Maroon', de: 'Weinrot', words: ['maroon', 'weinrot', 'bordeaux', 'weinrote', 'weinroten'] },
+  { hex: '#e2c79c', shade: '#ab8d61', en: 'Sand', de: 'Sand', words: ['sand', 'tan', 'beige', 'sandfarben'] },
+  { hex: '#8b95a5', shade: '#596273', en: 'Grey', de: 'Grau', words: ['grey', 'gray', 'grau', 'graue', 'grauen'] },
 ];
+
+/** What everybody looks like while somebody jams their suits. */
+export const CAMO_COLOR = COLORS.length - 1;
+export const MAX_PLAYERS = 15;
 
 export function colorName(c: number, lang: Lang): string {
   return lang === 'de' ? COLORS[c].de : COLORS[c].en;
@@ -61,23 +69,45 @@ export const DEFAULT_SETTINGS: Settings = {
   view: '2d',
   hideTime: 160,
   hideVents: 2,
+  hideVentTime: 7,
+  headStart: 10,
+  finalHunt: 30,
+  seekerSpeed: 1,
+  finalSpeed: 1.14,
+  catchCooldown: 0,
+  pingEvery: 8,
+  dangerMeter: true,
+  taskCut: 1,
   maxPlayers: 10,
   impostors: 2,
   difficulty: 'normal',
   botCount: 7,
   rolePref: 'random',
   playerSpeed: 1,
+  crewVision: 1,
+  impVision: 1,
   killCooldown: 30,
-  taskCount: 5,
+  killDistance: 'medium',
+  commonTasks: 1,
+  longTasks: 2,
+  shortTasks: 2,
+  taskBar: 'always',
+  visualTasks: true,
   discussionTime: 20,
   votingTime: 60,
+  anonymousVotes: false,
   emergencyMeetings: 1,
   emergencyCooldown: 15,
   confirmEjects: true,
+  sabotage: true,
+  vents: true,
   matchLimit: 0,
   botsReplaceLeavers: true,
   isPublic: false,
   map: 'meridian',
+  roles: {},
+  maxNeutrals: 1,
+  abilityCooldown: 1,
 };
 
 /** Clamp untrusted settings into legal ranges. */
@@ -85,30 +115,55 @@ export function sanitizeSettings(input: Partial<Settings> | null | undefined, ba
   const s: Settings = { ...base };
   if (!input || typeof input !== 'object') return s;
   const num = (v: unknown, lo: number, hi: number, d: number) => {
-    const n = Number(v);
+    const n = v === null || v === undefined ? NaN : Number(v);
     return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
   };
   const int = (v: unknown, lo: number, hi: number, d: number) => Math.round(num(v, lo, hi, d));
-  if (input.mode === 'classic' || input.mode === 'hide') s.mode = input.mode;
-  if (input.view === '2d' || input.view === '3d') s.view = input.view;
-  s.hideTime = int(input.hideTime, 90, 300, s.hideTime);
-  s.hideVents = int(input.hideVents, 0, 5, s.hideVents);
-  s.maxPlayers = int(input.maxPlayers, 4, 12, s.maxPlayers);
+  const pick = <T extends string>(v: unknown, options: readonly T[], d: T) => (options.includes(v as T) ? (v as T) : d);
+  const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+  s.mode = pick(input.mode, ['classic', 'hide'], s.mode);
+  s.view = pick(input.view, ['2d', '3d'], s.view);
+  s.hideTime = int(input.hideTime, 90, 420, s.hideTime);
+  s.hideVents = int(input.hideVents, 0, 8, s.hideVents);
+  s.hideVentTime = int(input.hideVentTime, 3, 20, s.hideVentTime);
+  s.headStart = int(input.headStart, 5, 30, s.headStart);
+  s.finalHunt = int(input.finalHunt, 15, 90, s.finalHunt);
+  s.seekerSpeed = num(input.seekerSpeed, 0.75, 1.5, s.seekerSpeed);
+  s.finalSpeed = num(input.finalSpeed, 1, 1.6, s.finalSpeed);
+  s.catchCooldown = int(input.catchCooldown, 0, 20, s.catchCooldown);
+  s.pingEvery = int(input.pingEvery, 0, 20, s.pingEvery);
+  s.dangerMeter = flag(input.dangerMeter, s.dangerMeter);
+  s.taskCut = num(input.taskCut, 0, 2, s.taskCut);
+  s.maxPlayers = int(input.maxPlayers, 4, MAX_PLAYERS, s.maxPlayers);
   s.impostors = int(input.impostors, 1, 3, s.impostors);
-  if (input.difficulty === 'easy' || input.difficulty === 'normal' || input.difficulty === 'hard') s.difficulty = input.difficulty;
-  s.botCount = int(input.botCount, 3, 11, s.botCount);
-  if (input.rolePref === 'random' || input.rolePref === 'crew' || input.rolePref === 'imp') s.rolePref = input.rolePref;
-  s.playerSpeed = num(input.playerSpeed, 0.75, 1.5, s.playerSpeed);
+  s.difficulty = pick(input.difficulty, ['easy', 'normal', 'hard'], s.difficulty);
+  s.botCount = int(input.botCount, 3, MAX_PLAYERS - 1, s.botCount);
+  s.rolePref = pick(input.rolePref, ['random', 'crew', 'imp'], s.rolePref);
+  s.playerSpeed = num(input.playerSpeed, 0.5, 2, s.playerSpeed);
+  s.crewVision = num(input.crewVision, 0.5, 2, s.crewVision);
+  s.impVision = num(input.impVision, 0.5, 2, s.impVision);
   s.killCooldown = int(input.killCooldown, 10, 60, s.killCooldown);
-  s.taskCount = int(input.taskCount, 2, 8, s.taskCount);
-  s.discussionTime = int(input.discussionTime, 5, 90, s.discussionTime);
-  s.votingTime = int(input.votingTime, 20, 180, s.votingTime);
-  s.emergencyMeetings = int(input.emergencyMeetings, 0, 3, s.emergencyMeetings);
+  s.killDistance = pick(input.killDistance, ['short', 'medium', 'long'], s.killDistance);
+  s.commonTasks = int(input.commonTasks, 0, 2, s.commonTasks);
+  s.longTasks = int(input.longTasks, 0, 3, s.longTasks);
+  s.shortTasks = int(input.shortTasks, 0, 6, s.shortTasks);
+  if (s.commonTasks + s.longTasks + s.shortTasks === 0) s.shortTasks = 1;
+  s.taskBar = pick(input.taskBar, ['always', 'meetings', 'never'], s.taskBar);
+  s.visualTasks = flag(input.visualTasks, s.visualTasks);
+  s.discussionTime = int(input.discussionTime, 0, 120, s.discussionTime);
+  s.votingTime = int(input.votingTime, 15, 300, s.votingTime);
+  s.anonymousVotes = flag(input.anonymousVotes, s.anonymousVotes);
+  s.emergencyMeetings = int(input.emergencyMeetings, 0, 9, s.emergencyMeetings);
   s.emergencyCooldown = int(input.emergencyCooldown, 0, 60, s.emergencyCooldown);
-  if (typeof input.confirmEjects === 'boolean') s.confirmEjects = input.confirmEjects;
+  s.confirmEjects = flag(input.confirmEjects, s.confirmEjects);
+  s.sabotage = flag(input.sabotage, s.sabotage);
+  s.vents = flag(input.vents, s.vents);
   s.matchLimit = int(input.matchLimit, 0, 30, s.matchLimit);
-  if (typeof input.botsReplaceLeavers === 'boolean') s.botsReplaceLeavers = input.botsReplaceLeavers;
-  if (typeof input.isPublic === 'boolean') s.isPublic = input.isPublic;
+  s.botsReplaceLeavers = flag(input.botsReplaceLeavers, s.botsReplaceLeavers);
+  s.isPublic = flag(input.isPublic, s.isPublic);
+  s.roles = input.roles === undefined ? s.roles : cleanRoles(input.roles, s.roles);
+  s.maxNeutrals = int(input.maxNeutrals, 0, 3, s.maxNeutrals);
+  s.abilityCooldown = num(input.abilityCooldown, 0.5, 2, s.abilityCooldown);
   return s;
 }
 

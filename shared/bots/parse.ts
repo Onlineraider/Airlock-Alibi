@@ -58,6 +58,8 @@ export function parseChat(text: string, speaker: number, players: Who[]): Stmt[]
   const q = has(/\?/) || has(/^ (wo|where|who|wer|why|warum|wieso)\b/);
   const out: Stmt[] = [];
 
+  if (has(/\b(i'?m|i am|im|ich bin)\b( the| an?| der| die| ein| eine)? ?(mechanic|engineer|mechaniker(in)?|ingenieur(in)?)\b/)) out.push({ k: 'claim', role: 'mechanic' });
+
   const vent = has(/vent|schacht|lüftung/);
   const kill = has(/kill|gekillt|getötet|tötet|ermordet|umgebracht|murder|stabbed/);
   const sawWord = has(/\b(saw|seen|watched|witnessed)\b|gesehen|beobachtet|hab's gesehen|i swear/);

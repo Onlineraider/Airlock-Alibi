@@ -36,6 +36,16 @@ for (const [kind, ids] of [['track', tracks], ['room', places]]) {
   }
 }
 for (const id of ['crew1', 'crew2', 'crew3', 'saboteur']) check(level[`track:${id}`] < level['track:menu'] * 0.75, `${id} stays behind the title theme`);
+// The chase music tells the hiders how close the seeker is: every step nearer is louder.
+const chase = [];
+for (const danger of [0, 0.25, 0.5, 0.75, 1]) {
+  const m = await page.evaluate((danger) => window.test.measure({ track: 'chase', level: danger }, 30), danger);
+  console.log(`chase ${String(danger).padEnd(11)} ${db(m.peak)} ${db(m.rms)}`);
+  check(m.peak < 0.98, `chase at ${danger} does not clip`);
+  chase.push(m.rms);
+}
+for (let i = 1; i < chase.length; i++) check(chase[i] > chase[i - 1] * 1.15, `chase gets clearly louder at step ${i}`);
+check(chase[4] > chase[0] * 4, 'chase right next to the seeker is far louder than from afar');
 check(!errors.length, `no page errors: ${errors.join('; ')}`);
 await browser.close();
 console.log(failed ? `${failed} checks failed` : `all audio checks passed (${tracks.length} pieces, ${places.length} room sounds)`);

@@ -6,7 +6,7 @@ export interface LobbyState { code: string; players: LobbyPlayer[]; settings: Se
 export interface LobbyListing { code: string; host: string; color: number; look?: number; lang: Lang; players: number; humans: number; max: number; running: boolean; mode?: 'classic' | 'hide'; view?: '2d' | '3d'; }
 
 export type ClientMsg =
-  | { t: 'hello'; name: string; color: number; look?: number; lang: Lang; token?: string; create?: boolean; open?: boolean }
+  | { t: 'hello'; name: string; color: number; look?: number; lang: Lang; token?: string; create?: boolean; open?: boolean; v?: number }
   | { t: 'profile'; name: string; color: number; look?: number }
   | { t: 'settings'; settings: Partial<Settings> }
   | { t: 'addBot'; difficulty?: Difficulty; fill?: boolean }
@@ -17,7 +17,7 @@ export type ClientMsg =
   | { t: 'ping'; ts: number }
   | { t: 'leave' };
 
-export type ErrorCode = 'full' | 'notfound' | 'started' | 'kicked' | 'closed' | 'needPlayers';
+export type ErrorCode = 'full' | 'notfound' | 'started' | 'kicked' | 'closed' | 'needPlayers' | 'outdated';
 
 export type ServerMsg =
   | { t: 'welcome'; you: number; token: string; code: string }
@@ -28,4 +28,5 @@ export type ServerMsg =
   | { t: 'pong'; ts: number };
 
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-export const PROTOCOL = 1;
+/** Raised when page and server stop understanding each other. */
+export const PROTOCOL = 2;

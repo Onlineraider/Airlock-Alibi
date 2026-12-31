@@ -4,7 +4,8 @@ import { BotDirector } from '../shared/bots/director';
 import { COLORS, PERSONALITIES, maxImpostorsFor } from '../shared/constants';
 import type { Action, GameEvent, Lang, PlayerSpec, RolePref, Settings, View } from '../shared/types';
 import type { ClientMsg, ErrorCode, LobbyListing, LobbyState, ServerMsg } from '../shared/protocol';
-import { CODE_ALPHABET } from '../shared/protocol';
+import { CODE_ALPHABET, PROTOCOL } from '../shared/protocol';
+import type { RoleId } from '../shared/roles';
 import { Rng } from '../shared/rng';
 import { randomLook } from '../shared/looks';
 
@@ -29,12 +30,12 @@ export class LocalSession implements Session {
   private director: BotDirector;
   readonly myId = 1;
 
-  constructor(opts: { name: string; color: number; look?: number; rolePref: RolePref; settings: Settings; lang: Lang; spectate?: boolean }) {
+  constructor(opts: { name: string; color: number; look?: number; rolePref: RolePref; wish?: RoleId; settings: Settings; lang: Lang; spectate?: boolean }) {
     const rng = new Rng();
     const colors = rng.shuffle(COLORS.map((_, i) => i).filter((i) => i !== opts.color));
     const names = rng.shuffle([...BOT_NAMES]).filter((n) => n.toLowerCase() !== opts.name.toLowerCase());
     const kinds = rng.shuffle([...PERSONALITIES]);
-    const specs: PlayerSpec[] = [{ id: 1, name: opts.name, color: opts.color, look: opts.look ?? randomLook(Math.random), isBot: !!opts.spectate, rolePref: opts.rolePref }];
+    const specs: PlayerSpec[] = [{ id: 1, name: opts.name, color: opts.color, look: opts.look ?? randomLook(Math.random), isBot: !!opts.spectate, rolePref: opts.rolePref, wish: opts.wish }];
     for (let i = 0; i < opts.settings.botCount; i++) {
       specs.push({ id: i + 2, name: names[i], color: colors[i], look: randomLook(Math.random), isBot: true, personality: kinds[i % kinds.length] });
     }
@@ -133,7 +134,7 @@ export class NetSession implements Session {
     catch { this.h.error('server'); return; }
     this.ws = ws;
     ws.onopen = () => {
-      this.send({ t: 'hello', ...this.profile, token: this.token || undefined, create: this.create && !this.everJoined, open: this.create && this.open });
+      this.send({ t: 'hello', v: PROTOCOL, ...this.profile, token: this.token || undefined, create: this.create && !this.everJoined, open: this.create && this.open });
       clearInterval(this.pingTimer);
       this.pingTimer = window.setInterval(() => this.send({ t: 'ping', ts: Date.now() }), 4000);
     };
@@ -163,6 +164,8 @@ export class NetSession implements Session {
         try { sessionStorage.setItem(tokenKey(this.code), m.token); } catch { /* ignore */ }
         break;
       case 'lobby':
+        // a server from before this version would not understand half the rules
+        if (!m.state.settings.roles) { this.h.error('outdated'); this.dispose(); return; }
         this.lobby = m.state;
         if (!m.state.running) this.view = null;
         this.h.lobby(m.state);

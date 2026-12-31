@@ -4,6 +4,8 @@ import type { Brain } from './brain';
 import type { Role } from '../types';
 import type { Stmt, Why } from './dialogue';
 import { roomCenter, STATIONS } from '../map';
+import { COLORS } from '../constants';
+import { unpackLook } from '../looks';
 
 export interface Line { stmt: Stmt; at: number; prio: number; }
 
@@ -20,7 +22,9 @@ export class Social {
   private bodyRoom: string | null = null;
   private victims: number[] = [];
   private knownVictims = new Set<number>();
-  private seenThings: { kind: 'kill' | 'vent'; who: number; room: string; victim?: number; told: boolean }[] = [];
+  private seenThings: { kind: 'kill' | 'vent' | 'powers'; who: number; room: string; victim?: number; told: boolean }[] = [];
+  private clue: { light: boolean; hat: boolean } | null = null;
+  private mechanics = new Set<number>();                // who claimed to be one
   private lastAccused: number | null = null;
   private startT = 0;
   private voteAt: number | null = null;
@@ -33,14 +37,30 @@ export class Social {
   private alive(id: number) { const p = this.g.player(id); return !!p && p.alive && !p.left; }
   private others() { return this.g.living().filter((p) => p.id !== this.b.id); }
 
-  witnessed(kind: 'kill' | 'vent', who: number, room: string, victim?: number) {
+  /** A detective's finding: applied to own suspicions and told at the meeting. */
+  gotClue(light: boolean, hat: boolean) {
+    this.clue = { light, hat };
+    this.weighClue(light, hat, 1);
+  }
+
+  private weighClue(light: boolean, hat: boolean, cred: number) {
+    const g = this.g;
+    for (const p of this.others()) {
+      const hex = COLORS[p.color].hex;
+      const [r, gr, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      const fits = (0.299 * r + 0.587 * gr + 0.114 * bl > 140) === light && (unpackLook(p.look).hat > 0) === hat;
+      this.b.mem.add(p.id, 'near_scene', (fits ? 0.55 : -0.7) * cred, g.time, g.stats.meetings);
+    }
+  }
+
+  witnessed(kind: 'kill' | 'vent' | 'powers', who: number, room: string, victim?: number) {
     this.seenThings.push({ kind, who, room, victim, told: false });
   }
 
   private queueLine(stmt: Stmt, prio: number, lo: number, hi: number) {
     const t = (stmt as { target?: number | null }).target;
     const key = `${stmt.k}:${t ?? ''}`;
-    if (this.said.has(key) || this.count >= (this.b.me.personality === 'quiet' ? 4 : 7)) return;
+    if (this.me.gagged || this.said.has(key) || this.count >= (this.b.me.personality === 'quiet' ? 4 : 7)) return;
     this.said.add(key);
     this.count++;
     this.queue.push({ stmt, prio, at: this.g.time + this.rng.range(lo, hi) * this.b.trait.delay });
@@ -69,19 +89,21 @@ export class Social {
     for (const v of this.victims) this.knownVictims.add(v);
     if (!this.me.alive) return;
 
-    if (!this.b.isImp) this.reviewDeaths(bodyId);
+    if (!this.b.hostile) this.reviewDeaths(bodyId);
 
     // the speaker who started it explains why
     if (caller === this.b.id) {
       if (reason === 'body' && bodyId !== null) this.queueLine({ k: 'found', room: bodyRoom ?? 'hall', victim: bodyId }, 10, 0.4, 1.4);
       else {
-        const top = this.b.isImp ? null : this.topSuspect();
+        const top = this.b.hostile ? null : this.topSuspect();
         const t = top && top.score > 2 ? top.id : null;
         this.queueLine({ k: 'called', target: t }, 10, 0.4, 1.4);
         if (t !== null) this.accuse(t, 8, 2, 4);
       }
     }
-    if (this.b.isImp) this.openImpostor(caller, reason);
+    if (this.me.perk === 'jester') this.openJester();
+    else if (this.me.perk === 'hangman' && this.me.mark !== null && this.alive(this.me.mark)) this.openHangman(this.me.mark);
+    else if (this.b.hostile) this.openImpostor(caller, reason);
     else this.openCrew(caller, reason);
     void mem; void m;
   }
@@ -106,15 +128,47 @@ export class Social {
     }
   }
 
+  /** A jester talks itself into trouble: shaky alibis and odd remarks. */
+  private openJester() {
+    const room = this.rng.pick(STATIONS.map((s) => s.room).filter((r) => r !== this.b.mem.myRoom(this.startT)));
+    if (this.chance(0.7)) this.queueLine({ k: 'where', room }, 4, 1.5, 6);
+    if (this.chance(0.5)) this.queueLine({ k: 'deny' }, 3, 3, 10);
+    if (this.chance(0.35)) this.queueLine({ k: 'vouch', target: this.rng.pick(this.others()).id, room }, 3, 5, 12);
+    if (this.chance(0.3)) this.queueLine({ k: 'skip' }, 1, 9, 16);
+  }
+
+  /** A hangman pushes one name, with whatever sounds plausible. */
+  private openHangman(target: number) {
+    if (this.chance(0.6)) this.sayWhere(4, 2, 8);
+    this.lastAccused = target;
+    if (this.bodyRoom && this.chance(0.4)) this.queueLine({ k: 'sawAt', target, room: this.bodyRoom }, 6, 2, 6);
+    this.queueLine({ k: 'accuse', target, why: 'gut' }, 6, 3, 9);
+    this.queueLine({ k: 'voteCall', target }, 5, 9, 15);
+  }
+
   private openCrew(caller: number, reason: 'body' | 'emergency') {
     const b = this.b, mem = b.mem, talk = b.trait.talk;
     for (const s of this.seenThings) {
       if (s.told || !this.alive(s.who)) continue;
       s.told = true;
+      // a mechanic is allowed in there and need not report every other one
+      if (s.kind === 'vent' && this.me.perk === 'mechanic') continue;
       this.lastAccused = s.who;
       if (s.kind === 'kill') this.queueLine({ k: 'sawKill', target: s.who, victim: s.victim, room: s.room }, 9, 0.6, 2.4);
+      else if (s.kind === 'powers') this.queueLine({ k: 'sawPowers', target: s.who, room: s.room }, 9, 0.7, 2.6);
       else this.queueLine({ k: 'sawVent', target: s.who, room: s.room }, 9, 0.8, 2.8);
       this.queueLine({ k: 'voteCall', target: s.who }, 5, 6, 11);
+    }
+    // what an ability told me
+    for (const p of this.others()) {
+      if (!mem.evidence.get(p.id)?.some((e) => e.why === 'sensed')) continue;
+      this.lastAccused = p.id;
+      this.queueLine({ k: 'knows', target: p.id }, 9, 0.8, 3);
+      this.queueLine({ k: 'voteCall', target: p.id }, 5, 6, 11);
+    }
+    if (this.clue) {
+      this.queueLine({ k: 'clue', ...this.clue }, 7, 2, 5);
+      this.clue = null;
     }
     this.seenThings = this.seenThings.filter((s) => !s.told);
 
@@ -123,7 +177,7 @@ export class Social {
       this.queueLine({ k: 'askWhere', target: null }, 5, 1, 4);
     }
     const top = this.topSuspect();
-    if (top && !mem.certain(top.id)) {
+    if (top && !mem.certain(top.id) && top.id !== this.me.love) {
       const ev = mem.strongest(top.id);
       if (ev && top.score > b.trait.threshold * 0.8 && this.chance(talk)) this.accuse(top.id, 6, 3, 9);
     }
@@ -172,7 +226,7 @@ export class Social {
     if (this.myClaim) return this.myClaim;
     const mem = this.b.mem;
     let room = mem.myRoom(this.startT);
-    if (this.b.isImp) {
+    if (this.b.hostile) {
       const k = this.b.lastKill;
       const bad = new Set([this.bodyRoom, k && this.startT - k.t < 45 ? k.room : null]);
       if (bad.has(room) || (k && this.startT - k.t < 25 && this.chance(this.b.skill.plan * 0.5))) {
@@ -203,7 +257,7 @@ export class Social {
     let best: { id: number; score: number } | null = null;
     const partners = this.b.partners();
     for (const p of this.others()) {
-      if (partners.includes(p.id)) continue;
+      if (partners.includes(p.id) || p.id === this.me.love) continue;
       const score = this.b.mem.score(p.id);
       if (!best || score > best.score) best = { id: p.id, score };
     }
@@ -253,7 +307,7 @@ export class Social {
     // public pressure is tracked by everybody
     const target = (st as { target?: number | null }).target ?? null;
     if (target !== null) {
-      if (st.k === 'sawKill' || st.k === 'sawVent') { this.bump(target, 3); this.note(this.accusedBy, target, speaker); }
+      if (st.k === 'sawKill' || st.k === 'sawVent' || st.k === 'sawPowers' || st.k === 'knows') { this.bump(target, 3); this.note(this.accusedBy, target, speaker); }
       else if (st.k === 'accuse' || st.k === 'counter' || st.k === 'voteCall') { this.bump(target, 1); this.note(this.accusedBy, target, speaker); }
       else if (st.k === 'agree' || st.k === 'lastWith' || st.k === 'lie') { this.bump(target, 0.6); this.note(this.accusedBy, target, speaker); }
       else if (st.k === 'vouch' || st.k === 'clear') { this.bump(target, -1.2); this.note(this.defendedBy, target, speaker); }
@@ -262,7 +316,7 @@ export class Social {
     if (st.k === 'voteCall') this.announced.set(speaker, st.target);
     if (st.k === 'found') this.bodyRoom = st.room;
     if (!this.me.alive) return;
-    if (this.b.isImp) this.hearAsImpostor(speaker, st);
+    if (this.b.hostile) this.hearAsImpostor(speaker, st);
     else this.hearAsCrew(speaker, st);
   }
 
@@ -274,7 +328,7 @@ export class Social {
       return true;
     }
     if (st.k === 'askWho') {
-      const top = this.b.isImp ? this.leadingCrew() : this.topSuspect();
+      const top = this.b.hostile ? this.leadingCrew() : this.topSuspect();
       if (top && top.score > 0.9 && this.chance(talk)) this.accuse(top.id, 6, 1.5, 4);
       else if (this.chance(talk * 0.5)) this.queueLine({ k: 'noInfo' }, 3, 1.5, 5);
       return true;
@@ -284,13 +338,13 @@ export class Social {
       if (t !== null && this.lastAccused === t) {
         const ev = this.b.mem.strongest(t);
         this.said.delete(`why:${t}`);
-        this.queueLine({ k: 'why', target: t, why: this.b.isImp ? this.rng.pick(['gut', 'heard', 'near_scene'] as const) : !ev ? 'gut' : ev.why === 'rumor' ? 'heard' : ev.why, room: ev?.room ?? this.bodyRoom ?? 'hall' }, 8, 1.2, 3);
+        this.queueLine({ k: 'why', target: t, why: this.b.hostile ? this.rng.pick(['gut', 'heard', 'near_scene'] as const) : !ev ? 'gut' : ev.why === 'rumor' ? 'heard' : ev.why, room: ev?.room ?? this.bodyRoom ?? 'hall' }, 8, 1.2, 3);
       }
       return true;
     }
     if (st.k === 'askNear') {
       if (this.claimRoom() === st.room) { this.said.delete('where:'); this.sayWhere(6, 1.2, 4); }
-      else if (!this.b.isImp) {
+      else if (!this.b.hostile) {
         const seen = this.others().find((p) => p.id !== speaker && this.b.mem.sightings.get(p.id)?.some((s) => s.room === st.room && this.startT - s.t1 < 20));
         if (seen && this.chance(talk * 0.6)) this.queueLine({ k: 'sawAt', target: seen.id, room: st.room }, 5, 1.5, 5);
       }
@@ -329,9 +383,26 @@ export class Social {
     if (this.answer(speaker, st)) return;
     const cred = this.trust(speaker);
     switch (st.k) {
+      case 'claim': {
+        if (st.role !== 'mechanic' || !this.g.settings.roles.mechanic) break;
+        this.mechanics.add(speaker);
+        // more claims than the lobby has mechanics means somebody is lying
+        if (this.mechanics.size <= this.g.settings.roles.mechanic[0]) mem.excuseVent(speaker);
+        break;
+      }
+      case 'clue':
+        this.weighClue(st.light, st.hat, cred);
+        break;
       case 'sawKill':
-      case 'sawVent': {
-        const w = st.k === 'sawKill' ? 3.8 : 3.2;
+      case 'sawVent':
+      case 'sawPowers':
+      case 'knows': {
+        const w = st.k === 'sawKill' ? 3.8 : st.k === 'sawVent' ? (this.g.settings.roles.mechanic ? 1.6 : 3.2) : 3.3;
+        if (st.k === 'sawVent' && st.target === b.id && this.me.perk === 'mechanic') {
+          this.said.delete('claim:');
+          this.queueLine({ k: 'claim', role: 'mechanic' }, 9, 0.9, 2.4);
+          break;
+        }
         if (st.target === b.id) {
           mem.add(speaker, 'false_claim', 9, now, m);
           this.defend(speaker, true);
@@ -341,7 +412,7 @@ export class Social {
           mem.add(speaker, 'false_claim', 3.2, now, m);
           this.queueLine({ k: 'vouch', target: st.target, room: mem.myRoom(this.startT) }, 7, 1.2, 3.5);
         } else {
-          mem.add(st.target, 'heard', w * cred, now, m, st.room);
+          mem.add(st.target, 'heard', w * cred, now, m, st.k === 'knows' ? undefined : st.room);
           if (!mem.certain(st.target) && this.chance(talk * 0.5)) {
             this.queueLine(this.chance(0.25) ? { k: 'askWhere', target: st.target } : { k: 'agree', target: st.target }, 3, 2, 7);
           }
@@ -444,9 +515,9 @@ export class Social {
     const target = (st as { target?: number | null }).target ?? null;
     if (st.k === 'where') { this.claims.set(speaker, st.room); return; }
     if (target === null) return;
-    const attack = st.k === 'sawKill' || st.k === 'sawVent' || st.k === 'accuse' || st.k === 'voteCall' || st.k === 'lie' || st.k === 'lastWith' || st.k === 'sawAt' || st.k === 'counter';
+    const attack = st.k === 'sawKill' || st.k === 'sawVent' || st.k === 'sawPowers' || st.k === 'knows' || st.k === 'accuse' || st.k === 'voteCall' || st.k === 'lie' || st.k === 'lastWith' || st.k === 'sawAt' || st.k === 'counter';
     if (!attack) return;
-    const hard = st.k === 'sawKill' || st.k === 'sawVent';
+    const hard = st.k === 'sawKill' || st.k === 'sawVent' || st.k === 'sawPowers' || st.k === 'knows';
     if (target === b.id) {
       this.defend(speaker, hard);
       return;
@@ -482,13 +553,18 @@ export class Social {
     }
     // wait while I still have something urgent to say
     if (g.time < this.voteAt || (this.queue.some((l) => l.prio >= 7) && g.phaseTime > 8)) return null;
-    return this.b.isImp ? this.impostorVote() : this.crewVote();
+    const perk = this.me.perk, mark = this.me.mark;
+    if (perk === 'hangman' && mark !== null && this.alive(mark)) return mark;
+    if (perk === 'jester') return this.chance(0.5) ? -1 : this.rng.pick(this.others()).id;
+    const vote = this.b.hostile ? this.impostorVote() : this.crewVote();
+    return vote === this.me.love ? -1 : vote;
   }
 
   private crewVote(): number {
     const g = this.g, b = this.b, mem = b.mem;
     let best = -1, bestScore = -Infinity;
     for (const p of this.others()) {
+      if (p.id === this.me.love) continue;
       let s = mem.score(p.id);
       for (const [voter, t] of this.announced) if (t === p.id && voter !== b.id) s += 0.35 * this.trust(voter);
       s += this.rng.range(-b.skill.noise, b.skill.noise);

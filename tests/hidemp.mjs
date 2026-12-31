@@ -24,7 +24,7 @@ async function client(room, hello) {
   await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
   c.send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
   c.act = (a) => c.send({ t: 'act', a });
-  c.send({ t: 'hello', name: 'P', color: 0, lang: 'de', ...hello });
+  c.send({ t: 'hello', v: 2, name: 'P', color: 0, lang: 'de', ...hello });
   await sleep(300);
   return c;
 }

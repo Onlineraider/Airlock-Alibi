@@ -5,7 +5,7 @@ import { Game } from './game';
 import { BotDirector } from './bots/director';
 import { COLORS, DEFAULT_SETTINGS, PERSONALITIES, cleanName, maxImpostorsFor, sanitizeSettings } from './constants';
 import { cleanLook, randomLook } from './looks';
-import type { ClientMsg, ErrorCode, LobbyListing, LobbyState, ServerMsg } from './protocol';
+import { PROTOCOL, type ClientMsg, type ErrorCode, type LobbyListing, type LobbyState, type ServerMsg } from './protocol';
 import type { Difficulty, Lang, Personality, PlayerSpec, Settings } from './types';
 
 export const HEARTBEAT = 30_000;      // how often a public room checks in
@@ -119,6 +119,8 @@ export class RoomCore {
 
   private hello(ws: Socket, m: Extract<ClientMsg, { t: 'hello' }>, ip: string): Seat | null {
     const lang: Lang = m.lang === 'de' ? 'de' : 'en';
+    // pages from before version 2 know no word for this, so they are told the lobby is closed
+    if (m.v !== PROTOCOL) return this.reject(ws, m.v === undefined ? 'closed' : 'outdated');
     let seat = typeof m.token === 'string' ? this.seats.find((s) => !s.isBot && s.token === m.token) : undefined;
     if (seat) {
       try { seat.ws?.close(1000, 'replaced'); } catch { /* ignore */ }

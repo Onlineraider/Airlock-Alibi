@@ -37,9 +37,26 @@ export function portrait(color: number, size = 52, mood: Mood = 'idle', dead = f
   return cv;
 }
 
-export function toast(msg: string) {
+export function toast(msg: string, ms = 2200) {
   const el = h('div', { class: 'toast', role: 'status' }, msg);
   document.getElementById('app')!.appendChild(el);
-  setTimeout(() => el.classList.add('out'), 2200);
-  setTimeout(() => el.remove(), 2700);
+  setTimeout(() => el.classList.add('out'), ms);
+  setTimeout(() => el.remove(), ms + 500);
+}
+
+/** A labelled row of choices, exactly one of them on. */
+export function segmented<T extends string | number | boolean>(label: string, options: [T, string][], value: T, set: (v: T) => void) {
+  const row = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label });
+  const paint = (val: T) => row.replaceChildren(...options.map(([v, text]) =>
+    button(text, () => { set(v); paint(v); }, `chip${v === val ? ' on' : ''}`, { role: 'radio', 'aria-checked': String(v === val) })));
+  paint(value);
+  return h('div', { class: 'field' }, h('span', {}, label), row);
+}
+
+/** A labelled number with a button on either side. */
+export function stepper(label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, format: (v: number) => string = String) {
+  const out = h('output', {}, format(value));
+  const change = (d: number) => { value = Math.round(Math.max(min, Math.min(max, value + d)) * 100) / 100; out.textContent = format(value); set(value); };
+  return h('div', { class: 'field' }, h('span', {}, label),
+    h('div', { class: 'stepper' }, button('−', () => change(-step), 'key small', { 'aria-label': `${label} −` }), out, button('+', () => change(step), 'key small', { 'aria-label': `${label} +` })));
 }

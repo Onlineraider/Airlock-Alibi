@@ -9,7 +9,14 @@ export interface NoiseOpts {
   d: number; g?: number; f?: number; to?: number; q?: number; type?: BiquadFilterType;
   t?: number; a?: number; bus?: AudioNode; rev?: number; pan?: number;
 }
-export interface Synth { tone(o: ToneOpts): void; noise(o: NoiseOpts): void; }
+/** One note of the electric guitar, through its distorted amp. */
+export interface GuitarOpts {
+  n: number; t: number; d: number; g: number; bus: AudioNode;
+  mute?: boolean;      // palm muted: short and dull
+  bend?: number;       // start this many semitones low and pull up
+  vibrato?: number;    // cents
+}
+export interface Synth { tone(o: ToneOpts): void; noise(o: NoiseOpts): void; guitar(o: GuitarOpts): void; }
 
 export type TrackId =
   | 'menu' | 'lobby' | 'crew1' | 'crew2' | 'crew3' | 'saboteur' | 'ghost' | 'meeting' | 'vote' | 'eject'
@@ -21,7 +28,7 @@ export const CREW_PIECES: TrackId[] = ['crew1', 'crew2', 'crew3'];
 export const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
 /** One sixteenth of a piece: i is the position in the bar, s the step length in seconds. */
-interface Beat { synth: Synth; bus: AudioNode; step: number; i: number; bar: number; t: number; s: number; }
+interface Beat { synth: Synth; bus: AudioNode; step: number; i: number; bar: number; t: number; s: number; level?: number; }
 
 export interface Piece { bpm: number; title: [en: string, de: string]; where: [en: string, de: string]; gain?: number; play(b: Beat): void; }
 
@@ -159,17 +166,40 @@ export const PIECES: Record<TrackId, Piece> = {
       if (i % 8 === 6) hat(b, 0.012, 0.02);
     },
   },
+  // the seeker is near: layer by layer a metal riff takes over, `level` says how near
   chase: {
-    bpm: 148, title: ['Final hunt', 'Schlussjagd'], where: ['Hide and seek finale', 'Finale im Versteckspiel'],
+    bpm: 150, title: ['Run', 'Lauf'], where: ['Hide and seek, the seeker is near', 'Versteckspiel, der Sucher ist nah'],
     play(b) {
       const { i, bar } = b;
-      const r = [38, 38, 39, 36][bar % 4];
-      if (i % 2 === 0) b.synth.tone({ f: midi(r + (i === 6 || i === 14 ? 12 : 0)), d: b.s * 1.5, g: 0.16, type: 'sawtooth', lp: 520 + (bar % 8) * 60, t: b.t, bus: b.bus });
-      if (i % 4 === 0) kick(b, 0.32);
-      if (i % 8 === 4) snare(b, 0.08, 1500);
-      if (i % 2 === 1) hat(b, 0.025);
-      const stab: Record<number, number> = { 0: 74, 3: 77, 6: 75, 10: 80 };
-      if (bar % 2 === 1 && stab[i] !== undefined) b.synth.tone({ f: midi(stab[i]), d: 0.12, g: 0.05, type: 'square', lp: 2600, t: b.t, bus: b.bus, rev: 0.4 });
+      const L = b.level ?? 1;
+      const root = 40 + [0, 0, 0, 0, 1, 1, -2, -2][bar % 8];       // E, up to F, down to D
+      const g = (n: number, d: number, vol: number, o: Partial<GuitarOpts> = {}) => b.synth.guitar({ n, d, g: vol, t: b.t, bus: b.bus, ...o });
+      // always there: a sour drone and a pounding pulse
+      if (i === 0 && bar % 2 === 0) for (const f of [41.2, 41.7, 61.7]) b.synth.tone({ f, d: b.s * 28, a: b.s * 4, g: 0.05, type: 'sawtooth', lp: 180 + L * 420, t: b.t, bus: b.bus });
+      if (i === 0 || i === 3) kick(b, i ? 0.2 : 0.34);
+      if (L >= 0.18 && i % 2 === 0) b.synth.tone({ f: midi(root - 12), d: b.s * 1.6, g: 0.12, type: 'sawtooth', lp: 260 + L * 500, t: b.t, bus: b.bus });
+      // the guitar: muted eighths, then a gallop
+      if (L >= 0.32) {
+        const turn: Record<number, number> = { 10: 1, 12: 6, 14: 5 };       // the flat second and the tritone
+        const note = root + (bar % 2 ? turn[i] ?? 0 : 0);
+        if (i % 2 === 0) g(note, b.s * 1.4, i % 8 === 0 ? 0.42 : 0.3, { mute: true });
+        else if (L >= 0.6) g(root, b.s * 0.8, 0.2, { mute: true });
+      }
+      if (L >= 0.45) {
+        if (i === 4 || i === 12) snare(b, 0.12, 1600);
+        if (i === 8 || i === 10) kick(b, 0.24);
+        if (i % 2 === 1) hat(b, 0.03);
+      }
+      // open power chords ring out
+      if (L >= 0.7 && (i === 0 || (i === 10 && bar % 2 === 1))) for (const step of [0, 7, 12]) g(root + step + (i === 10 ? 1 : 0), b.s * (i ? 5 : 9), 0.3);
+      // right behind you: the lead screams
+      if (L >= 0.82) {
+        const scream: Record<number, number>[] = [{ 0: 76, 8: 77 }, { 0: 82, 12: 81 }, { 0: 76, 6: 79, 10: 77 }, { 0: 88 }];
+        const n = scream[bar % 4][i];
+        if (n !== undefined) g(n, b.s * (bar % 4 === 3 ? 14 : 5), 0.26, { bend: 2, vibrato: 45 });
+        if (i === 0 && bar % 4 === 0) b.synth.noise({ d: 1.4, g: 0.09, f: 5500, type: 'highpass', t: b.t, bus: b.bus, rev: 0.5 });
+      }
+      if (L >= 0.55 && bar % 4 === 3 && i === 8) b.synth.noise({ d: b.s * 7, a: b.s * 6, g: 0.06, f: 500, to: 5000, q: 3, t: b.t, bus: b.bus });
     },
   },
 

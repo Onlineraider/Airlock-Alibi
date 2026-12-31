@@ -8,21 +8,78 @@ Ein Social-Deduction-Spiel im Browser: Eine Crew hält die Station Meridian am L
 
 Als Mehrspieler-Server ist `airlock-alibi.airlock-alibi.workers.dev` voreingestellt.
 
-**Du hast schon eine ältere Version veröffentlicht?** Dann beides erneuern. Ein alter Server kennt den 3D-Modus nicht (die Wahl bleibt ohne Wirkung), ältere Stände auch keine Outfits und kein Versteckspiel:
+**Du hast schon eine ältere Version veröffentlicht?** Dann **Server, Website und App zusammen** erneuern. Mit den Spezialrollen hat sich das Netzwerkprotokoll geändert: Spiel und Server verschiedener Stände verbinden sich nicht mehr richtig.
 1. Im Projektordner `npm install` und `npm run deploy:server`.
 2. Die neuen Website-Dateien auf den Webspace laden.
+3. Die neue APK installieren.
 
 ## Spielmodi
 
-**Klassisch:** Die Crew erledigt Aufgaben oder wirft die Saboteure in Sitzungen raus. Die Saboteure schalten aus, sabotieren und lügen.
+Bis zu **15 Figuren** in 15 Farben spielen in einer Runde, mit bis zu 3 Saboteuren.
+
+**Klassisch:** Die Crew erledigt Aufgaben oder wirft die Saboteure in Sitzungen raus. Die Saboteure schalten aus, sabotieren und lügen. Auf Wunsch mischen Spezialrollen mit.
 
 **Versteckspiel:** Alle wissen von Anfang an, wer der Sucher ist. Es gibt keine Sitzungen und keine Sabotage.
 - Die Verstecker bekommen 10 Sekunden Vorsprung. In dieser Zeit sieht der Sucher nichts und kann nicht laufen.
 - Die Verstecker gewinnen, wenn beim Ablauf der Uhr noch jemand lebt. Jede erledigte Aufgabe verkürzt die Uhr.
 - Verstecker können sich in Lüftungsschächten verbergen (begrenzt oft und nur kurz).
-- Ein Herzschlag und ein roter Rand warnen, wenn der Sucher nah ist.
-- In den letzten 30 Sekunden, der Schlussjagd, wird der Sucher schneller und sieht regelmäßig kurz, wo die Verstecker sind.
-- Wähle den Modus im Einzelspieler oder als Host in der Lobby. Der Sucher hat es in kleinen Runden leichter: In Bot-Partien auf „Normal“ gewannen die Verstecker zu fünft etwa jede fünfte Runde, zu zwölft etwa drei von vier.
+- Eine **Gefahrenanzeige** unter der Uhr zeigt in fünf Stufen, wie nah der Sucher ist. Dazu setzt eine Verfolgungsmusik mit E-Gitarren ein, die mit jeder Stufe lauter und dichter wird; ein Herzschlag und ein roter Rand kommen dazu. Die Anzeige samt Musik kann der Host abschalten.
+- In der Schlussjagd (voreingestellt die letzten 30 Sekunden) wird der Sucher schneller und sieht regelmäßig kurz, wo die Verstecker sind. Die Musik zieht an.
+- Wähle den Modus im Einzelspieler oder als Host in der Lobby. Der Sucher hat es in kleinen Runden leichter: In Bot-Partien auf „Normal“ gewannen die Verstecker zu fünft etwa jede fünfte Runde, zu zwölft etwa zwei von drei.
+
+## Spezialrollen
+
+Spezialrollen gibt es im klassischen Modus. Ohne Einstellung spielt man wie gewohnt nur Crew gegen Saboteure. Wer die Runde erstellt, wählt unter **Rollen** eine fertige Mischung (**Ausgewogen**, **Drama**, **Alles auf einmal**) oder stellt unter **Alle Regeln → Rollen** jede Rolle einzeln ein: wie oft sie vorkommen darf und mit welcher Wahrscheinlichkeit. Deine Rolle und was sie kann, steht im Spiel oben links. Rollen mit eigenem Knopf benutzen ihn mit der Taste **G**.
+
+| Crew | Fähigkeit |
+|---|---|
+| Mechaniker | darf kurz durch die Schächte |
+| Sanitäter | schützt einmal eine Person vor einem Angriff |
+| Sheriff | darf zappen; trifft er die Crew, ist er selbst raus |
+| Ermittler | bekommt beim Melden Hinweise auf den Täter |
+| Peiler | markiert jemanden und sieht eine Weile, wo er ist |
+| Forscher | prüft von überall, wer noch lebt |
+| Sirene | löst beim Ausscheiden Alarm aus |
+| Bürgermeister | Stimme zählt doppelt |
+| Hellseher | erfährt zweimal, ob jemand Böses will |
+| Schutzengel | schützt als Geist Lebende |
+| Petze | erfährt nach allen Aufgaben die Saboteure |
+| Lampenträger | sieht weiter, auch bei Stromausfall |
+| Sprinter | kurzer Sprint |
+| Köder | wer ihn ausschaltet, meldet sofort |
+
+| Saboteure | Fähigkeit |
+|---|---|
+| Doppelgänger | nimmt Aussehen und Namen anderer an |
+| Phantom | wird unsichtbar |
+| Blutsauger | das Opfer fällt erst später um |
+| Putzkraft | lässt Leichen verschwinden |
+| Tarner | alle sehen kurz gleich aus |
+| Sprengmeister | legt eine Ladung mit Zeitzünder |
+| Knebler | jemand darf in der nächsten Sitzung nicht reden |
+| Kopfgeldjäger | kurze Abklingzeit nach dem richtigen Ziel, lange nach dem falschen |
+
+| Für sich allein | So gewinnt man |
+|---|---|
+| Narr | sich rauswerfen lassen |
+| Henker | das eigene Ziel zum Rauswurf bringen |
+| Überlebenskünstler | am Ende noch leben |
+| Einzeltäter | unter den letzten zwei sein |
+
+Dazu kann es ein **Liebespaar** geben: Stirbt einer, stirbt auch der andere; unter den letzten drei gewinnen sie zu zweit. Alle Rollen und Werte stehen in `shared/roles.ts`. Die Bots kennen die Rollen und setzen ihre Fähigkeiten ein. Vorbild für die Art der Rollen sind Among Us und dessen Mods; Namen, Texte und Grafiken hier sind eigene.
+
+## Regeln für den Host
+
+**Alle Regeln** (beim Einzelspieler-Einrichten und in der Lobby) hat Reiter für Allgemeines, Rollen, Saboteure, Aufgaben und Sitzungen, beim Versteckspiel für Allgemeines, Sucher und Aufgaben.
+
+- **Vorlagen:** Standard, Gemütlich, Hardcore, Chaos, Große Runde (15)
+- **Allgemein:** Lobbygröße 4 bis 15, Lauftempo, Sichtweiten, Zeitlimit
+- **Saboteure:** Anzahl, Abklingzeit, Reichweite, Schächte und Sabotage an oder aus
+- **Aufgaben:** Zahl der gemeinsamen, langen und kurzen Aufgaben, wann der Aufgabenbalken sichtbar ist, sichtbare Aufgaben
+- **Sitzungen:** Diskussions- und Abstimmzeit, Notfallsitzungen und deren Wartezeit, Rolle beim Rauswurf zeigen, anonyme Stimmen
+- **Versteckspiel:** Rundenlänge, Vorsprung, Schlussjagd, Tempo des Suchers, Wartezeit nach dem Fangen, Ortungssignale, Gefahrenanzeige, Schacht-Verstecke
+
+Gäste sehen die wichtigsten Regeln in der Lobby.
 
 ## Deine Figur
 
@@ -187,7 +244,7 @@ Beim lokalen Testen trägst du unter **Einstellungen → Erweitert** `localhost:
 1. **Lobby erstellen → Privat.** Du siehst einen Raumcode aus 5 Buchstaben.
 2. **Einladen** oben in der Lobby kopiert einen Link. Freunde öffnen ihn oder geben den Code ein.
 
-Der Host stellt die Regeln ein und startet, sobald mindestens 4 Plätze belegt sind. Er kann eine Lobby jederzeit zwischen privat und öffentlich umschalten.
+Der Host stellt die Regeln und die Lobbygröße (bis 15) ein und startet, sobald mindestens 4 Plätze belegt sind. Er kann eine Lobby jederzeit zwischen privat und öffentlich umschalten.
 
 **Umgang mit Fremden:** Der Chat ist nicht moderiert.
 - Im Meeting kannst du einzelne Mitspieler mit 🔊 stummschalten (nur für dich).
@@ -203,7 +260,7 @@ Verhalten bei Problemen:
 
 ## 9. Bots einstellen
 
-- **Einzelspieler:** Anzahl (3 bis 11), Schwierigkeit, Zahl der Saboteure und deine Wunschrolle.
+- **Einzelspieler:** Anzahl (3 bis 14), Schwierigkeit, Zahl der Saboteure und deine Wunschrolle.
 - **Mehrspieler:** Der Host nutzt **+ Bot** oder **Mit Bots füllen** und entfernt Bots mit ✕. Menschen und Bots sind in der Liste gekennzeichnet. Ist die Lobby voll, ersetzt ein beitretender Mensch einen Bot.
 - Höchstzahl an Saboteuren: 1 bis 5 Teilnehmer, 2 ab 6, 3 ab 9.
 
@@ -219,6 +276,7 @@ Jeder Bot hat eine Persönlichkeit (z. B. ruhig, logisch, nervös, manipulativ),
 | R | Leiche melden |
 | V | Lüftungsschacht (Saboteur) bzw. Verstecken (Versteckspiel) |
 | F | Sabotage (Saboteur) |
+| G | Fähigkeit deiner Rolle |
 | Tab / M | Karte |
 | C | Ansicht wechseln (von oben / Ich-Perspektive) |
 | Maus | Lichtkegel lenken (3D-Modus) |
@@ -232,7 +290,7 @@ Im Schacht wählst du das Ziel über die Knöpfe unten. Wer ausgeschaltet wurde,
 
 - Am besten im **Querformat**. Im Hochformat erscheint ein Hinweis, den man übergehen kann.
 - Auf der linken Hälfte ziehen zum Laufen. In der Ich-Perspektive rechts wischen zum Umsehen; im 3D-Modus von oben rechts ziehen, um den Lichtkegel zu lenken.
-- Rechts die Knöpfe für Benutzen, Melden, Ausschalten, Schacht und Sabotage.
+- Rechts die Knöpfe für Benutzen, Melden, Ausschalten, Schacht, Sabotage und die Fähigkeit deiner Rolle.
 - Alle Minispiele funktionieren mit dem Finger.
 
 ## 12. Grenzen und externe Abhängigkeiten
@@ -245,14 +303,15 @@ Im Schacht wählst du das Ziel über die Knöpfe unten. Wer ausgeschaltet wurde,
 - 13.000 GB-Sekunden Laufzeit pro Tag, das sind rund 28 Stunden aktive Lobby-Zeit.
 - Ist ein Limit erreicht, schlägt der Mehrspieler bis 00:00 UTC fehl.
 
-Grob geschätzt (nicht auf Cloudflare gemessen) reicht das bei 9 Menschen, die viel laufen, für etwa **6 Stunden Spielzeit pro Tag**, bei 4 Menschen für etwa 14 Stunden. Für eine private Runde ist das reichlich, für eine öffentliche Seite nicht.
+Grob geschätzt (nicht auf Cloudflare gemessen) reicht das bei 9 Menschen, die viel laufen, für etwa **6 Stunden Spielzeit pro Tag**, bei 4 Menschen für etwa 14 Stunden, bei 14 Menschen nur noch für etwa 4 Stunden. Für eine private Runde ist das reichlich, für eine öffentliche Seite nicht.
 
 **Die öffentliche Liste kostet auch Kontingent:** Wer den Mehrspieler-Bildschirm offen hat, fragt alle 6 Sekunden nach (rund 100 Anfragen in 10 Minuten; danach und bei verstecktem Tab hört die Abfrage auf). Jede öffentliche Lobby meldet sich zusätzlich alle 30 Sekunden. Bei vielen Besuchern ist das Tageslimit entsprechend früher erreicht.
 
-**Datenverbrauch:** Im lokalen Test rund 20 bis 25 KB pro Sekunde und Spieler, also grob 70 bis 90 MB pro Stunde. Im Mobilfunk beachten.
+**Datenverbrauch:** Im lokalen Test rund 25 bis 30 KB pro Sekunde und Spieler, also grob 90 bis 110 MB pro Stunde; in vollen Lobbys kann es mehr sein. Im Mobilfunk beachten.
 
 **Weitere Grenzen:**
-- Eine Karte (Meridian Station).
+- Eine Karte (Meridian Station). Mit 15 Figuren wird es darin eng.
+- Die Balance der Rollen ist nur mit Bots geprüft, nicht mit Menschen. Manche Kombinationen begünstigen eine Seite; zu zehnt mit 2 Saboteuren gewinnt die Crew in Bot-Partien auch ohne Rollen meistens.
 - Bots werfen ohne Hinweise niemanden raus, viele Sitzungen enden deshalb ohne Ergebnis. In Bot-Partien traf nur etwa jeder zweite Rauswurf wirklich einen Saboteur.
 - Der Server prüft Bewegung, Reichweiten, Abklingzeiten und Sichtbarkeit. Er schickt nur Positionen, die du sehen darfst. Ob ein Minispiel wirklich gelöst wurde, meldet der Browser; der Server prüft nur Ort und Mindestablauf. Unter Freunden reicht das, gegen entschlossene Schummler nicht.
 - Keine Konten, kein Sprachchat, keine Chat-Filter, keine Meldefunktion. Eine wirklich öffentliche Seite bräuchte das eher als eine Runde unter Freunden.
@@ -260,7 +319,7 @@ Grob geschätzt (nicht auf Cloudflare gemessen) reicht das bei 9 Menschen, die v
 - Die IP-Sperre lässt sich mit einem anderen Netz umgehen.
 - Wird der Worker neu veröffentlicht oder von Cloudflare neu gestartet, gehen laufende Partien verloren.
 
-**Was getestet wurde:** automatische Bot-Partien ohne Grafik (beide Modi), alle Minispiele per simulierter Eingabe, öffentliche Lobby-Liste, Pegel aller Musikstücke und Raumklänge (gerechnet, nicht angehört), Chromium in Desktop-, Handy- und Tabletgröße, Mehrspieler mit simulierten Spielern gegen den lokalen Cloudflare-Emulator (`wrangler dev`). Das WLAN-Spiel läuft als Test mit dem Java-Server der App auf einem PC und Chromium an Stelle der App.
+**Was getestet wurde:** automatische Bot-Partien ohne Grafik (beide Modi, mit und ohne Rollen, bis 15 Figuren), Einzelprüfungen der Rollen, alle Minispiele per simulierter Eingabe, öffentliche Lobby-Liste, Pegel aller Musikstücke und Raumklänge (gerechnet, nicht angehört), Chromium in Desktop-, Handy- und Tabletgröße, Mehrspieler mit simulierten Spielern gegen den lokalen Cloudflare-Emulator (`wrangler dev`). Das WLAN-Spiel läuft als Test mit dem Java-Server der App auf einem PC und Chromium an Stelle der App.
 
 Die Ich-Perspektive wurde in Chromium mit Software-Grafik geprüft, also ohne Aussage darüber, wie flüssig sie auf deinem Handy läuft. Der erste Start der 3D-Ansicht kann ein paar Sekunden dauern. Ruckelt sie, hilft **Einstellungen → Grafik → Niedrig**.
 
@@ -270,12 +329,12 @@ Die Ich-Perspektive wurde in Chromium mit Software-Grafik geprüft, also ohne Au
 
 ```
 client/    Oberfläche, Grafik, Ton, Minispiele
-shared/    Spielregeln, Karte, Wegfindung, Bot-KI, Netzwerkprotokoll
+shared/    Spielregeln, Rollen, Karte, Wegfindung, Bot-KI, Netzwerkprotokoll
 worker/    Mehrspieler-Server
 public/    HTML, config.js, Icon, Manifest, Service Worker
 android/   Android-App (Gradle-Projekt) und WLAN-Server
 dist/      fertige Dateien zum Hochladen
-tests/     Simulation, Minispiel-, Mehrspieler- und WLAN-Tests
+tests/     Simulation, Rollen-, Minispiel-, Mehrspieler- und WLAN-Tests
 tools/     Build- und Testskripte
 ```
 

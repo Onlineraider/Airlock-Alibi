@@ -2,11 +2,13 @@
 // Durable Object (multiplayer). Every change goes through action() so humans and
 // bots are bound by exactly the same rules.
 import { CONE_HALF, CONE_SLACK, inCone } from './sight';
-import type { Action, Body, ChatMsg, GameEvent, HideView, Lang, MeetingState, Phase, Player, PlayerSpec, PlayerView, Role, SabotageKind, SabotageState, Settings, TaskInst, View } from './types';
+import type { Action, Body, ChatMsg, GameEvent, HideView, Lang, MeetingState, Phase, Player, PlayerSpec, PlayerView, Role, SabotageKind, SabotageState, Settings, TaskInst, View, Winner } from './types';
 import * as C from './constants';
 import { Nav } from './nav';
 import { BUTTON, DOORS, DOOR_ROOMS, FIX_STATIONS, SPAWNS, STATIONS, TASK_TYPES, TILE, VENTS, WORLD_H, WORLD_W, roomAt, placeAt, station, taskType, vent } from './map';
 import { Rng } from './rng';
+import { afterDeath, assignPerks, block, findClue, hasZap, invisible, isCrew, protectedNow, showAbility, snitchProgress, stepRoles, useAbility } from './abilities';
+import { roleDef } from './roles';
 
 export type Listener = (e: GameEvent, to: number[] | null) => void;
 
@@ -57,6 +59,18 @@ export class Game {
   private pings: { x: number; y: number }[] = [];
   private catchPause = 0;
   private taskCut = 0;
+  // special roles
+  camoLeft = 0;
+  bombs: { x: number; y: number; left: number; owner: number }[] = [];
+  alerts: { x: number; y: number; left: number }[] = [];
+  angelSlots = 0;
+  wishAngel: number | null = null;
+  killerOf = new Map<number, number>();   // body id -> who did it
+  snitchWarned = new Set<number>();
+  snitchDone = new Set<number>();
+  private baits: { killer: number; body: number; in: number }[] = [];
+  private pending: { winner: 'jester' | 'hangman'; id: number } | null = null;
+  private shownProgress = 0;
 
   constructor(cfg: GameConfig) {
     this.settings = cfg.settings;
@@ -67,7 +81,8 @@ export class Game {
     const specs = cfg.players;
     const impCount = this.hide ? 1 : Math.max(1, Math.min(cfg.settings.impostors, C.maxImpostorsFor(specs.length)));
     const roles = this.assignRoles(specs, impCount);
-    const spawnOrder = this.rng.shuffle(SPAWNS.slice(0, Math.max(specs.length, 4)));
+    const spawnOrder = this.rng.shuffle(spawnRing(Math.max(specs.length, 4)));
+    const common = this.rng.shuffle(TASK_TYPES.filter((t) => !t.long)).slice(0, cfg.settings.commonTasks).map((t) => t.id);
     this.players = specs.map((s, i) => ({
       id: s.id,
       name: s.name,
@@ -85,17 +100,31 @@ export class Game {
       alive: true,
       ejected: false,
       role: roles.get(s.id)!,
-      tasks: this.rollTasks(),
+      tasks: this.rollTasks(common),
       killCd: Math.min(20, cfg.settings.killCooldown),
       vent: null,
       ventCd: 0,
       emergencies: cfg.settings.emergencyMeetings,
       activeTask: null,
       scanning: 0,
+      perk: null,
+      love: null,
+      abilityCd: 0,
+      abilityLeft: 0,
+      charges: 0,
+      mark: null,
+      disguise: null,
+      shield: null,
+      guard: 0,
+      gagged: false,
+      bitten: 0,
+      biter: -1,
+      intel: [],
     }));
+    if (!this.hide) assignPerks(this, specs);
     if (this.hide) {
       this.hideLeft = cfg.settings.hideTime;
-      this.headStart = C.HEAD_START;
+      this.headStart = cfg.settings.headStart;
       for (const q of this.players) {
         this.ventUses.set(q.id, q.role === 'crew' ? cfg.settings.hideVents : 0);
         q.killCd = 0;
@@ -103,9 +132,9 @@ export class Game {
         if (q.role === 'imp') q.tasks = [];
       }
       const hiders = this.players.filter((q) => q.role === 'crew');
-      this.catchPause = C.catchCooldown(hiders.length);
+      this.catchPause = cfg.settings.catchCooldown || C.catchCooldown(hiders.length);
       const steps = hiders.reduce((a, q) => a + q.tasks.reduce((b, t) => b + t.steps.length, 0), 0);
-      this.taskCut = Math.min(C.TASK_CUT_MAX, (cfg.settings.hideTime * C.TASK_CUT_SHARE) / Math.max(1, steps));
+      this.taskCut = cfg.settings.taskCut * Math.min(C.TASK_CUT_MAX, (cfg.settings.hideTime * C.TASK_CUT_SHARE) / Math.max(1, steps));
     }
   }
 
@@ -116,23 +145,20 @@ export class Game {
 
   private assignRoles(specs: PlayerSpec[], impCount: number): Map<number, Role> {
     const roles = new Map<number, Role>();
-    const wantImp = this.rng.shuffle(specs.filter((s) => s.rolePref === 'imp'));
-    const neutral = this.rng.shuffle(specs.filter((s) => s.rolePref !== 'imp' && s.rolePref !== 'crew'));
-    const wantCrew = this.rng.shuffle(specs.filter((s) => s.rolePref === 'crew'));
-    const order = [...wantImp, ...neutral, ...wantCrew];
+    // a wished special role implies the side it belongs to
+    const pref = (s: PlayerSpec) => (s.wish && !this.hide ? (roleDef(s.wish).team === 'imp' ? 'imp' : roleDef(s.wish).team === 'extra' ? s.rolePref : 'crew') : s.rolePref);
+    const wantImp = this.rng.shuffle(specs.filter((s) => pref(s) === 'imp'));
+    const open = this.rng.shuffle(specs.filter((s) => pref(s) !== 'imp' && pref(s) !== 'crew'));
+    const wantCrew = this.rng.shuffle(specs.filter((s) => pref(s) === 'crew'));
+    const order = [...wantImp, ...open, ...wantCrew];
     order.forEach((s, i) => roles.set(s.id, i < impCount ? 'imp' : 'crew'));
     return roles;
   }
 
-  private rollTasks(): TaskInst[] {
-    const pool = this.rng.shuffle([...TASK_TYPES]);
-    const longMax = Math.ceil(this.settings.taskCount / 3);
-    let longs = 0;
-    const chosen = pool.filter((t) => {
-      if (!t.long) return true;
-      longs++;
-      return longs <= longMax;
-    }).slice(0, this.settings.taskCount);
+  private rollTasks(common: string[]): TaskInst[] {
+    const short = this.rng.shuffle(TASK_TYPES.filter((t) => !t.long && !common.includes(t.id)));
+    const long = this.rng.shuffle(TASK_TYPES.filter((t) => t.long));
+    const chosen = this.rng.shuffle([...common.map((id) => taskType(id)), ...long.slice(0, this.settings.longTasks), ...short.slice(0, this.settings.shortTasks)]);
     return chosen.map((t) => {
       const used = new Set<string>();
       const steps = t.chain.map((types) => {
@@ -146,21 +172,25 @@ export class Game {
   }
 
   on(fn: Listener) { this.listeners.push(fn); }
-  private emit(e: GameEvent, to: number[] | null = null) { for (const l of this.listeners) l(e, to); }
+  emit(e: GameEvent, to: number[] | null = null) { for (const l of this.listeners) l(e, to); }
 
   player(id: number): Player | undefined { return this.players.find((p) => p.id === id); }
   living(): Player[] { return this.players.filter((p) => p.alive); }
 
   speedOf(p: Player): number {
-    const seeking = this.hide && p.role === 'imp' ? (this.finalHunt ? C.SEEKER_FINAL_SPEED : C.SEEKER_SPEED) : 1;
-    return C.BASE_SPEED * this.settings.playerSpeed * seeking * (p.alive ? 1 : 1.25);
+    const seeking = this.hide && p.role === 'imp' ? this.settings.seekerSpeed * (this.finalHunt ? this.settings.finalSpeed : 1) : 1;
+    const sprint = p.perk === 'sprinter' && p.abilityLeft > 0 ? C.SPRINT_SPEED : 1;
+    return C.BASE_SPEED * this.settings.playerSpeed * seeking * sprint * (p.alive ? 1 : 1.25);
   }
 
   visionOf(p: Player): number {
     if (!p.alive) return 2000;
-    if (this.hide) return p.role === 'imp' ? C.SEEKER_VISION : C.HIDER_VISION;
-    if (p.role === 'imp') return C.VISION_IMP;
-    return this.sabotage?.kind === 'lights' ? C.VISION_LIGHTS_OUT : C.VISION_CREW;
+    const { crewVision, impVision } = this.settings;
+    if (this.hide) return p.role === 'imp' ? C.SEEKER_VISION * impVision : C.HIDER_VISION * crewVision;
+    if (p.role === 'imp' || p.perk === 'wolf') return C.VISION_IMP * impVision;
+    const lamp = p.perk === 'lighter';
+    if (this.sabotage?.kind === 'lights') return (lamp ? C.VISION_LIGHTS_OUT * 2.1 : C.VISION_LIGHTS_OUT) * crewVision;
+    return C.VISION_CREW * (lamp ? 1.35 : 1) * crewVision;
   }
 
   /** The host chose 3d: the living see by flashlight. */
@@ -179,10 +209,15 @@ export class Game {
     if (target.left) return false;
     if (!target.alive) return !viewer.alive && !target.ejected;
     if (target.vent || this.held(viewer)) return false;
+    // a vanished phantom is only there for the other saboteurs and the departed
+    if (viewer.alive && viewer.role !== 'imp' && invisible(target)) return false;
     return this.canSeePoint(viewer, target.x, target.y);
   }
 
-  private witnesses(x: number, y: number, extra: number[] = []): number[] {
+  /** Who this player looks like right now: -1 for nobody in particular. */
+  apparentId(p: Player): number { return this.camoLeft > 0 ? -1 : p.disguise ?? p.id; }
+
+  witnesses(x: number, y: number, extra: number[] = []): number[] {
     const out = new Set(extra);
     for (const p of this.players) if (!p.left && this.canSeePoint(p, x, y)) out.add(p.id);
     return [...out];
@@ -271,37 +306,81 @@ export class Game {
       case 'fix': return this.doFix(p, a.station, a.value);
       case 'chat': return this.doChat(p, a.text);
       case 'vote': return this.doVote(p, a.target);
+      case 'ability': return useAbility(this, p, a.target);
       default: return false;
     }
   }
 
   private doKill(p: Player, targetId: number): boolean {
     const t = this.player(targetId);
-    if (this.phase !== 'play' || !p.alive || p.role !== 'imp' || p.vent || p.killCd > 0) return false;
-    if (!t || !t.alive || t.role === 'imp' || t.vent || this.held(p)) return false;
-    if (Math.hypot(t.x - p.x, t.y - p.y) > C.KILL_RANGE + 8 || !this.nav.los(p.x, p.y, t.x, t.y)) return false;
-    const seen = this.witnesses(t.x, t.y, [p.id, t.id]);
+    if (this.phase !== 'play' || !p.alive || !hasZap(p) || p.vent || p.killCd > 0 || invisible(p)) return false;
+    if (!t || t === p || !t.alive || (p.role === 'imp' && t.role === 'imp') || t.vent || invisible(t) || this.held(p)) return false;
+    if (Math.hypot(t.x - p.x, t.y - p.y) > C.KILL_RANGES[this.settings.killDistance] + 8 || !this.nav.los(p.x, p.y, t.x, t.y)) return false;
+    const cooldown = this.hide ? this.catchPause : this.settings.killCooldown;
+    if (protectedNow(t)) {
+      p.killCd = cooldown / 2;
+      block(this, p, t);
+      return true;
+    }
+    // a sheriff who hits one of the crew pays for it
+    if (p.perk === 'sheriff' && isCrew(t)) {
+      showAbility(this, p, 'sheriff', true);
+      this.emit({ type: 'intel', intel: { k: 'misfire', p: t.id, at: this.time } }, [p.id]);
+      this.die(p, null, 'misfire');
+      return true;
+    }
+    if (p.perk === 'vampire') {
+      showAbility(this, p, 'vampire', true);
+      t.bitten = roleDef('vampire').duration!;
+      t.biter = p.id;
+      p.killCd = cooldown;
+      return true;
+    }
+    p.killCd = p.perk === 'bounty' ? (p.mark === t.id ? Math.min(10, cooldown * 0.35) : cooldown * 1.6) : cooldown;
+    p.x = t.x; p.y = t.y;
+    this.bumpPos(p);
+    this.die(t, p, 'kill');
+    return true;
+  }
+
+  /** Take somebody out of the round. */
+  die(t: Player, killer: Player | null, cause: 'kill' | 'bite' | 'bomb' | 'heart' | 'misfire') {
+    if (!t.alive) return;
+    const seen = this.witnesses(t.x, t.y, killer && cause === 'kill' ? [killer.id, t.id] : [t.id]);
     t.alive = false;
     t.activeTask = null;
     t.scanning = 0;
-    this.bodies.push({ id: t.id, x: t.x, y: t.y, room: placeAt(t.x, t.y).room, time: this.time, color: t.color, look: t.look });
-    p.x = t.x; p.y = t.y;
-    this.bumpPos(p);
-    p.killCd = this.hide ? this.catchPause : this.settings.killCooldown;
-    this.stats.kills++;
-    this.emit({ type: 'kill', killer: p.id, victim: t.id, x: t.x, y: t.y }, seen);
+    t.vent = null;
+    if (this.phase === 'play') {
+      this.bodies.push({ id: t.id, x: t.x, y: t.y, room: placeAt(t.x, t.y).room, time: this.time, color: t.color, look: t.look });
+      if (killer) this.killerOf.set(t.id, killer.id);
+    }
+    if (cause !== 'heart' && cause !== 'misfire') this.stats.kills++;
+    // whoever only watches sees the face the culprit was wearing
+    const at = { victim: t.id, x: t.x, y: t.y };
+    if (cause === 'kill' && killer) {
+      const shown = this.apparentId(killer);
+      this.emit({ type: 'kill', killer: killer.id, ...at }, [killer.id]);
+      this.emit({ type: 'kill', killer: shown, ...at }, seen.filter((id) => id !== killer.id));
+    } else this.emit({ type: 'kill', killer: cause === 'heart' ? t.id : -1, ...at }, seen);
     if (this.hide) {
       this.knownDead.add(t.id);
       this.emit({ type: 'caught', victim: t.id, left: this.living().filter((q) => q.role === 'crew').length });
     }
+    if (t.perk === 'siren') {
+      this.alerts.push({ x: t.x, y: t.y, left: 8 });
+      this.emit({ type: 'alert', x: t.x, y: t.y });
+    }
+    if (t.perk === 'bait' && killer && cause === 'kill') this.baits.push({ killer: killer.id, body: t.id, in: 0.8 });
+    afterDeath(this, t, cause);
     this.checkWin();
-    return true;
   }
 
   private doReport(p: Player, bodyId: number): boolean {
     if (this.phase !== 'play' || this.hide || !p.alive || p.vent) return false;
     const b = this.bodies.find((q) => q.id === bodyId);
     if (!b || Math.hypot(b.x - p.x, b.y - p.y) > C.REPORT_RANGE + 8 || !this.nav.los(p.x, p.y, b.x, b.y)) return false;
+    if (p.perk === 'detective') findClue(this, p, b.id);
     this.startMeeting(p, 'body', b);
     return true;
   }
@@ -324,15 +403,18 @@ export class Game {
       // hiders use vents as short-lived hiding places; the seeker cannot
       if (p.role !== 'crew' || op === 'move') return false;
       if (op === 'enter' && (this.finalHunt || this.ventsLeft(p.id) <= 0)) return false;
-    } else if (p.role !== 'imp') return false;
+    } else if (p.perk === 'mechanic') {
+      if (op === 'enter' && p.abilityCd > 0) return false;
+    } else if (p.role !== 'imp' || !this.settings.vents) return false;
     if (op === 'enter') {
       const v = VENTS.find((q) => q.id === ventId);
       if (p.vent || !v || Math.hypot(v.x - p.x, v.y - p.y) > C.VENT_RANGE + 8) return false;
       const seen = this.witnesses(v.x, v.y, [p.id]);
       p.vent = v.id; p.x = v.x; p.y = v.y; p.ventCd = 0.6; p.activeTask = null; p.scanning = 0;
-      if (this.hide) { this.ventUses.set(p.id, this.ventsLeft(p.id) - 1); this.ventStay.set(p.id, C.VENT_STAY); }
+      if (this.hide) { this.ventUses.set(p.id, this.ventsLeft(p.id) - 1); this.ventStay.set(p.id, this.settings.hideVentTime); }
+      if (p.perk === 'mechanic') p.abilityLeft = roleDef('mechanic').duration!;
       this.bumpPos(p);
-      this.emit({ type: 'vent', who: p.id, vent: v.id, enter: true, x: v.x, y: v.y }, seen);
+      this.emitVent(p, v.id, true, v.x, v.y, seen);
       return true;
     }
     if (!p.vent) return false;
@@ -344,14 +426,13 @@ export class Game {
       this.bumpPos(p);
       return true;
     }
-    p.vent = null; p.ventCd = 0.8;
-    this.bumpPos(p);
-    this.emit({ type: 'vent', who: p.id, vent: cur.id, enter: false, x: cur.x, y: cur.y }, this.witnesses(cur.x, cur.y, [p.id]));
+    this.leaveVent(p);
+    if (p.perk === 'mechanic') { p.abilityLeft = 0; p.abilityCd = roleDef('mechanic').cooldown! * this.settings.abilityCooldown; }
     return true;
   }
 
   private doSabotage(p: Player, kind: SabotageKind): boolean {
-    if (this.phase !== 'play' || this.hide || p.role !== 'imp' || this.sabotage || this.sabCd > 0) return false;
+    if (this.phase !== 'play' || this.hide || !this.settings.sabotage || p.role !== 'imp' || this.sabotage || this.sabCd > 0) return false;
     const s: SabotageState = { kind, timeLeft: 0 };
     if (kind === 'lights') {
       const sw = [0, 1, 2, 3, 4].map(() => this.rng.chance(0.5));
@@ -373,7 +454,7 @@ export class Game {
   }
 
   private doDoors(p: Player, room: string): boolean {
-    if (this.phase !== 'play' || this.hide || p.role !== 'imp' || this.doorCd > 0 || !DOOR_ROOMS.includes(room) || this.critical()) return false;
+    if (this.phase !== 'play' || this.hide || !this.settings.sabotage || p.role !== 'imp' || this.doorCd > 0 || !DOOR_ROOMS.includes(room) || this.critical()) return false;
     this.closedDoors.set(room, C.DOOR_TIME);
     this.doorCd = C.DOOR_COOLDOWN;
     this.applyDoors();
@@ -404,7 +485,7 @@ export class Game {
     const t = p.tasks.find((q) => q.uid === uid);
     if (this.phase !== 'play' || p.vent || !t || t.done || !this.nearStation(p, t)) return false;
     p.activeTask = { uid, started: this.time };
-    if (taskType(t.type).visual && p.alive && p.role === 'crew') {
+    if (taskType(t.type).visual && this.settings.visualTasks && p.alive && isCrew(p)) {
       p.scanning = taskType(t.type).duration;
       this.emit({ type: 'scan', who: p.id }, this.witnesses(p.x, p.y, [p.id]));
     }
@@ -423,12 +504,13 @@ export class Game {
       t.done = true;
       this.stats.tasksDone++;
       this.emit({ type: 'taskDone', uid }, [p.id]);
+      snitchProgress(this, p);
     } else {
       this.emit({ type: 'taskStep', uid }, [p.id]);
     }
     if (this.hide && !this.finalHunt) {
       // ghosts can still help, at half value; the final hunt always happens
-      const cut = Math.min(p.alive ? this.taskCut : this.taskCut / 2, Math.max(0, this.hideLeft - C.FINAL_HUNT));
+      const cut = Math.min(p.alive ? this.taskCut : this.taskCut / 2, Math.max(0, this.hideLeft - this.finalLength()));
       if (cut > 0) { this.hideLeft -= cut; this.emit({ type: 'timeCut', seconds: cut }); }
     }
     this.checkWin();
@@ -474,6 +556,7 @@ export class Game {
   private doChat(p: Player, raw: string): boolean {
     const m = this.meeting;
     if (!m || (this.phase !== 'discuss' && this.phase !== 'vote' && this.phase !== 'result')) return false;
+    if (p.gagged && p.alive) return false;
     const text = String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140);
     if (!text) return false;
     if (this.time - (this.lastChat.get(p.id) ?? -9) < 0.6) return false;
@@ -498,6 +581,11 @@ export class Game {
   // ---------------------------------------------------------------- meetings
 
   private startMeeting(caller: Player, reason: 'body' | 'emergency', body: Body | null) {
+    // a bite does not wait for the meeting to be over
+    for (const p of this.players) if (p.alive && p.bitten > 0) this.die(p, this.player(p.biter) ?? null, 'bite');
+    if (this.over) return;
+    this.endEffects();
+    this.shownProgress = this.progress();
     this.stats.meetings++;
     this.meeting = {
       caller: caller.id, reason, bodyId: body?.id ?? null, bodyRoom: body?.room ?? null,
@@ -511,42 +599,75 @@ export class Game {
     this.closedDoors.clear();
     this.nav.setClosedRooms([]);
     const living = this.living();
+    const ring = spawnRing(living.length);
     living.forEach((p, i) => {
-      const spot = SPAWNS[Math.round((i * 12) / living.length) % 12];
+      const spot = ring[i];
       p.x = spot.x; p.y = spot.y; p.aim = Math.atan2(BUTTON.y - spot.y, BUTTON.x - spot.x); p.vent = null; p.activeTask = null; p.scanning = 0;
       this.bumpPos(p);
     });
     this.emit({ type: 'meeting', caller: caller.id, reason, bodyId: body?.id ?? null, bodyRoom: body?.room ?? null });
   }
 
+  /** Disguises, bombs and other passing things end when everybody is called in. */
+  private endEffects() {
+    this.camoLeft = 0;
+    this.bombs = [];
+    this.alerts = [];
+    this.baits = [];
+    for (const p of this.players) {
+      p.disguise = null;
+      p.guard = 0;
+      p.abilityLeft = 0;
+      if (p.perk === 'tracker') p.mark = null;
+      if (p.perk === 'gagger' && p.mark !== null) {
+        const target = this.player(p.mark);
+        if (target?.alive) target.gagged = true;
+        p.mark = null;
+      }
+    }
+  }
+
   private finishVoting() {
     const m = this.meeting!;
     const counts = new Map<number, number>();
-    for (const t of Object.values(m.votes)) counts.set(t, (counts.get(t) ?? 0) + 1);
+    const heavy: number[] = [];
+    for (const [voter, t] of Object.entries(m.votes)) {
+      const double = this.player(Number(voter))?.perk === 'mayor';
+      if (double) heavy.push(Number(voter));
+      counts.set(t, (counts.get(t) ?? 0) + (double ? 2 : 1));
+    }
     const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
     const tie = sorted.length > 1 && sorted[0][1] === sorted[1][1];
     m.tie = tie;
     m.ejected = !sorted.length || tie || sorted[0][0] === -1 ? null : sorted[0][0];
+    m.tally = Object.fromEntries(counts);
+    m.heavy = heavy;
     this.phase = 'result';
     this.phaseTime = C.VOTE_RESULT_TIME;
   }
 
   private doEject() {
     const m = this.meeting!;
-    let role: Role | null = null;
-    if (m.ejected !== null) {
-      const p = this.player(m.ejected)!;
-      p.alive = false;
-      p.ejected = true;
-      this.knownDead.add(p.id);
-      role = p.role;
-    }
+    const out = m.ejected === null ? undefined : this.player(m.ejected);
     this.phase = 'eject';
     this.phaseTime = C.EJECT_TIME;
+    if (out) {
+      out.alive = false;
+      out.ejected = true;
+      this.knownDead.add(out.id);
+      const hangman = this.players.find((q) => q.alive && q.perk === 'hangman' && q.mark === out.id);
+      if (out.perk === 'jester') this.pending = { winner: 'jester', id: out.id };
+      else if (hangman) this.pending = { winner: 'hangman', id: hangman.id };
+      const before = this.living();
+      afterDeath(this, out, 'eject');
+      // whoever followed them out of the airlock is news to everybody
+      for (const p of before) if (!p.alive) this.knownDead.add(p.id);
+    }
     const show = this.settings.confirmEjects;
     this.emit({
       type: 'eject', id: m.ejected, tie: m.tie,
-      role: show ? role : null,
+      role: show && out ? out.role : null,
+      perk: show && out ? out.perk : null,
       remaining: show ? this.living().filter((p) => p.role === 'imp').length : null,
     });
   }
@@ -560,6 +681,8 @@ export class Game {
     for (const p of this.players) {
       p.killCd = this.settings.killCooldown;
       p.ventCd = 0;
+      p.gagged = false;
+      p.abilityCd = p.perk ? (roleDef(p.perk).cooldown ?? 0) * this.settings.abilityCooldown * 0.6 : 0;
     }
   }
 
@@ -573,6 +696,7 @@ export class Game {
     p.alive = false;
     p.ejected = true;
     this.knownDead.add(id);
+    afterDeath(this, p, 'left');
     if (this.meeting) {
       delete this.meeting.votes[id];
       if (this.phase === 'vote' && this.living().every((q) => q.id in this.meeting!.votes)) this.finishVoting();
@@ -583,7 +707,7 @@ export class Game {
   progress(): number {
     let total = 0, done = 0;
     for (const p of this.players) {
-      if (p.role !== 'crew' || p.left) continue;
+      if (!isCrew(p) || p.left) continue;
       for (const t of p.tasks) { total += t.steps.length; done += t.step; }
     }
     return total ? done / total : 0;
@@ -591,23 +715,43 @@ export class Game {
 
   private checkWin() {
     if (this.over) return;
-    const imps = this.living().filter((p) => p.role === 'imp').length;
-    const crew = this.living().filter((p) => p.role === 'crew').length;
     // an ejection is shown before the result screen
     if (this.phase === 'eject' && this.phaseTime > 0) return;
+    const alive = this.living();
+    const imps = alive.filter((p) => p.role === 'imp').length;
     if (this.hide) {
       if (imps === 0) this.finish('crew', 'left');
-      else if (crew === 0) this.finish('imp', 'caught');
-    } else if (imps === 0) this.finish('crew', 'ejected');
-    else if (imps >= crew) this.finish('imp', 'outnumbered');
-    else if (this.progress() >= 1) this.finish('crew', 'tasks');
+      else if (alive.length === imps) this.finish('imp', 'caught');
+      return;
+    }
+    if (this.pending) { this.finish(this.pending.winner, this.pending.winner, [this.pending.id]); return; }
+    const wolves = alive.filter((p) => p.perk === 'wolf').length;
+    const pair = alive.find((p) => p.love !== null && this.player(p.love)?.alive);
+    if (pair && alive.length <= 3) this.finish('lovers', 'lovers', [pair.id, pair.love!]);
+    else if (!imps && !wolves) this.finish('crew', 'ejected');
+    else if (!wolves && imps >= alive.length - imps) this.finish('imp', 'outnumbered');
+    else if (wolves && !imps && alive.length <= 2) this.finish('wolf', 'wolf');
+    else if (this.players.some((p) => isCrew(p) && p.tasks.length) && this.progress() >= 1) this.finish('crew', 'tasks');
   }
 
-  private finish(winner: Role, why: string) {
+  private finish(winner: Winner, why: string, who?: number[]) {
     if (this.over) return;
     const roles: Record<number, Role> = {};
     for (const p of this.players) roles[p.id] = p.role;
-    this.over = { winner, why, roles };
+    const wins = (p: Player) => {
+      if (p.left) return false;
+      // a survivor who made it wins along with anybody but a jester
+      if (p.perk === 'survivor' && p.alive && winner !== 'jester') return true;
+      if (who) return who.includes(p.id);
+      if (winner === 'crew') return isCrew(p);
+      if (winner === 'imp') return p.role === 'imp';
+      return winner === 'wolf' && p.perk === 'wolf';
+    };
+    this.over = {
+      winner, why, roles,
+      perks: Object.fromEntries(this.players.map((p) => [p.id, p.perk])),
+      winners: this.players.filter(wins).map((p) => p.id),
+    };
     this.phase = 'over';
     this.meeting = null;
     this.sabotage = null;
@@ -653,7 +797,7 @@ export class Game {
   private stepHide(dt: number) {
     if (this.headStart > 0) { this.headStart = Math.max(0, this.headStart - dt); return; }
     this.hideLeft = Math.max(0, this.hideLeft - dt);
-    if (!this.finalHunt && this.hideLeft <= C.FINAL_HUNT) {
+    if (!this.finalHunt && this.hideLeft <= this.finalLength()) {
       this.finalHunt = true;
       this.pingClock = 0;
       // nobody sits out the finale in a vent
@@ -666,30 +810,40 @@ export class Game {
       this.ventStay.set(p.id, left);
       if (left <= 0) this.leaveVent(p);
     }
-    if (this.finalHunt) {
+    const every = this.settings.pingEvery;
+    if (this.finalHunt && every) {
       this.pingClock -= dt;
       if (this.pingClock <= 0) {
-        this.pingClock = C.PING_EVERY;
+        this.pingClock = every;
         this.pings = this.living().filter((p) => p.role === 'crew').map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
-      } else if (this.pingClock < C.PING_EVERY - C.PING_SHOWN) this.pings = [];
+      } else if (this.pingClock < every - C.PING_SHOWN) this.pings = [];
     }
     if (this.hideLeft <= 0) this.finish('crew', 'survived');
   }
 
-  private leaveVent(p: Player) {
+  /** Short rounds get a shorter finale, so there is always a hunt before it. */
+  private finalLength(): number { return Math.min(this.settings.finalHunt, this.settings.hideTime - 30); }
+
+  private emitVent(p: Player, id: string, enter: boolean, x: number, y: number, seen: number[]) {
+    const shown = this.apparentId(p);
+    this.emit({ type: 'vent', who: p.id, vent: id, enter, x, y }, [p.id]);
+    this.emit({ type: 'vent', who: shown, vent: id, enter, x, y }, seen.filter((q) => q !== p.id));
+  }
+
+  leaveVent(p: Player) {
     const v = vent(p.vent!);
     p.vent = null;
     p.ventCd = 0.8;
     this.bumpPos(p);
-    this.emit({ type: 'vent', who: p.id, vent: v.id, enter: false, x: v.x, y: v.y }, this.witnesses(v.x, v.y, [p.id]));
+    this.emitVent(p, v.id, false, v.x, v.y, this.witnesses(v.x, v.y, [p.id]));
   }
 
-  /** How close the seeker is, as a heartbeat rather than a direction. */
+  /** How close the seeker is, 0..1, without saying where. */
   dangerFor(p: Player): number {
     const s = this.seeker();
-    if (!s || !p.alive || p.role !== 'crew' || this.headStart > 0) return 0;
+    if (!s || !p.alive || p.role !== 'crew' || this.headStart > 0 || !this.settings.dangerMeter) return 0;
     const d = Math.hypot(s.x - p.x, s.y - p.y);
-    return d < 190 ? 3 : d < 330 ? 2 : d < 520 ? 1 : 0;
+    return Math.max(0, Math.min(1, (C.DANGER_FAR - d) / (C.DANGER_FAR - C.DANGER_NEAR)));
   }
 
   private hideViewFor(me: Player): HideView {
@@ -699,7 +853,8 @@ export class Game {
       total: this.settings.hideTime,
       headStart: this.headStart,
       final: this.finalHunt,
-      danger: this.dangerFor(me),
+      danger: Math.round(this.dangerFor(me) * 100) / 100,
+      meter: this.settings.dangerMeter,
       ventUses: this.ventsLeft(me.id),
       ventLeft: me.vent ? Math.max(0, this.ventStay.get(me.id) ?? 0) : 0,
       pings: me.role === 'imp' ? this.pings : [],
@@ -709,7 +864,7 @@ export class Game {
   private stepPlay(dt: number) {
     this.playTime += dt;
     for (const p of this.players) {
-      if (p.alive && !p.vent && p.role === 'imp') p.killCd = Math.max(0, p.killCd - dt);
+      if (p.alive && !p.vent && hasZap(p)) p.killCd = Math.max(0, p.killCd - dt);
       p.ventCd = Math.max(0, p.ventCd - dt);
       if (p.scanning > 0) p.scanning = Math.max(0, p.scanning - dt);
     }
@@ -717,6 +872,15 @@ export class Game {
     this.doorCd = Math.max(0, this.doorCd - dt);
     if (!this.sabotage) this.sabCd = Math.max(0, this.sabCd - dt);
     if (this.hide) { this.stepHide(dt); return; }
+    stepRoles(this, dt);
+    for (const b of [...this.baits]) {
+      if ((b.in -= dt) > 0 || this.phase !== 'play') continue;
+      this.baits.splice(this.baits.indexOf(b), 1);
+      const killer = this.player(b.killer);
+      const body = this.bodies.find((q) => q.id === b.body);
+      if (killer?.alive && body) this.startMeeting(killer, 'body', body);
+    }
+    if (this.phase !== 'play') return;
     if (this.closedDoors.size) {
       let changed = false;
       for (const [room, t] of this.closedDoors) {
@@ -737,7 +901,9 @@ export class Game {
       }
       if (s.timeLeft <= 0) this.finish('imp', s.kind);
     }
-    if (this.settings.matchLimit && this.playTime >= this.settings.matchLimit * 60) this.finish('imp', 'timeout');
+    if (this.settings.matchLimit && this.playTime >= this.settings.matchLimit * 60) {
+      this.finish(this.living().some((p) => p.role === 'imp') ? 'imp' : 'wolf', 'timeout');
+    }
   }
 
   // ---------------------------------------------------------------- views
@@ -747,11 +913,17 @@ export class Game {
     const me = this.player(id)!;
     const meetingLike = this.phase === 'meetingIntro' || this.phase === 'discuss' || this.phase === 'vote' || this.phase === 'result' || this.phase === 'eject';
     const seeAllRoles = this.over !== null;
+    const masked = !meetingLike && this.phase !== 'over';
+    const revealed = me.perk === 'snitch' && this.snitchDone.has(me.id);
     const players: PlayerView[] = this.players.map((p) => {
       const visible = meetingLike || this.phase === 'reveal' || this.phase === 'over' || this.canSee(me, p);
       const dead = me.alive ? this.knownDead.has(p.id) : !p.alive;
+      // jammed suits and borrowed faces are all a client gets to see
+      const as = masked && p.disguise !== null ? this.player(p.disguise)! : p;
+      const camo = masked && this.camoLeft > 0;
       return {
-        id: p.id, name: p.name, color: p.color, look: p.look, isBot: p.isBot, botControlled: p.botControlled, left: p.left,
+        id: p.id, name: camo ? '???' : as.name, color: camo ? C.CAMO_COLOR : as.color, look: camo ? 0 : as.look,
+        isBot: p.isBot, botControlled: p.botControlled, left: p.left,
         alive: !dead,
         visible,
         x: visible ? Math.round(p.x) : 0,
@@ -760,19 +932,27 @@ export class Game {
         facing: visible ? p.facing : 1,
         aim: visible && this.flashlight ? Math.round(p.aim * 100) / 100 : undefined,
         scanning: visible && p.scanning > 0,
-        imp: (seeAllRoles || this.hide || me.role === 'imp') && p.role === 'imp',
+        imp: (seeAllRoles || this.hide || me.role === 'imp' || revealed) && p.role === 'imp',
         inVent: p.id === me.id && !!p.vent,
+        tag: this.tagFor(me, p, meetingLike),
+        faded: visible && invisible(p) ? true : undefined,
       };
     });
     let meeting = this.meeting;
     if (meeting) {
-      // votes stay secret until the result is shown
-      const votes: Record<number, number> = {};
+      // votes stay secret until the result is shown, and longer if the host says so
       const open = this.phase === 'result' || this.phase === 'eject';
-      for (const [voter, target] of Object.entries(meeting.votes)) votes[Number(voter)] = open || Number(voter) === id ? target : -2;
-      meeting = { ...meeting, votes, chat: me.alive ? meeting.chat.filter((c) => !c.ghost) : meeting.chat };
+      const anon = this.settings.anonymousVotes;
+      const votes: Record<number, number> = {};
+      for (const [voter, target] of Object.entries(meeting.votes)) votes[Number(voter)] = (open && !anon) || Number(voter) === id ? target : -2;
+      meeting = {
+        ...meeting, votes, chat: me.alive ? meeting.chat.filter((c) => !c.ghost) : meeting.chat,
+        tally: open && anon ? meeting.tally : undefined, heavy: open && !anon ? meeting.heavy : undefined,
+      };
     }
     const commsDown = this.sabotage?.kind === 'comms';
+    const bar = this.settings.taskBar;
+    const tracked = me.perk === 'tracker' && me.abilityLeft > 0 && me.mark !== null ? this.player(me.mark) : undefined;
     return {
       time: this.time,
       flashlight: this.flashlight,
@@ -783,10 +963,18 @@ export class Game {
         killCd: me.killCd, vent: me.vent, ventCd: me.ventCd, emergencies: me.emergencies,
         emergencyCd: this.emergencyCd, sabCd: this.sabCd, doorCd: this.doorCd,
         vision: this.visionOf(me), speed: this.speedOf(me), posSeq: this.posSeq.get(me.id) ?? 0,
+        perk: me.perk, love: me.love, abilityCd: me.abilityCd, abilityLeft: me.abilityLeft, charges: me.charges,
+        mark: me.mark, disguise: me.disguise, gagged: me.gagged, intel: me.intel,
+        killRange: C.KILL_RANGES[this.settings.killDistance],
+        track: tracked?.alive ? { id: tracked.id, x: Math.round(tracked.x), y: Math.round(tracked.y) } : null,
+        vitals: me.perk === 'scientist' && me.abilityLeft > 0 ? Object.fromEntries(this.players.map((p) => [p.id, p.alive])) : null,
       },
+      bombs: this.bombs.filter((b) => me.role === 'imp' || this.canSeePoint(me, b.x, b.y)).map((b) => ({ x: Math.round(b.x), y: Math.round(b.y), left: b.left })),
+      alerts: this.alerts,
+      camo: this.camoLeft > 0,
       players,
       bodies: this.held(me) ? [] : this.bodies.filter((b) => this.canSeePoint(me, b.x, b.y)),
-      taskProgress: commsDown ? this.frozenProgress : this.progress(),
+      taskProgress: bar === 'never' && !this.over ? -1 : commsDown ? this.frozenProgress : bar === 'meetings' && !this.over ? this.shownProgress : this.progress(),
       commsDown,
       sabotage: this.sabotage,
       closedDoors: [...this.closedDoors.keys()],
@@ -798,6 +986,20 @@ export class Game {
       timeLimit: this.settings.matchLimit && !this.hide ? Math.max(0, this.settings.matchLimit * 60 - this.playTime) : null,
     };
   }
+
+  private tagFor(me: Player, p: Player, meeting: boolean): PlayerView['tag'] {
+    if (meeting && p.gagged && p.alive) return 'gag';
+    if (p === me) return undefined;
+    if (me.love === p.id) return 'love';
+    if ((me.perk === 'hangman' || me.perk === 'bounty') && me.mark === p.id) return 'target';
+    if (me.perk === 'medic' && p.shield === me.id) return 'shield';
+    if (me.role === 'imp' && this.snitchWarned.has(p.id)) return 'snitch';
+    if ((me.perk === 'tracker' || me.perk === 'gagger') && me.mark === p.id) return 'mark';
+    return undefined;
+  }
 }
+
+/** n places spread evenly around the meeting table. */
+const spawnRing = (n: number) => Array.from({ length: n }, (_, i) => SPAWNS[Math.floor((i * SPAWNS.length) / n) % SPAWNS.length]);
 
 export { roomAt, DOORS, TILE };
