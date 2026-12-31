@@ -4,7 +4,7 @@
 import { Game } from '../shared/game';
 import { BotDirector } from '../shared/bots/director';
 import { DEFAULT_SETTINGS, PERSONALITIES, COLORS, sanitizeSettings } from '../shared/constants';
-import { BUTTON } from '../shared/map';
+import { BUTTON, STATIONS } from '../shared/map';
 import type { Difficulty, Lang, PlayerSpec, ViewMode } from '../shared/types';
 
 const view: ViewMode = process.env.SIGHT === '3d' ? '3d' : '2d';
@@ -120,8 +120,37 @@ function checkSight() {
   console.log('sight: all around in 2d, a cone in 3d');
 }
 
+/** Bots must not move like route planners, or nobody can catch them or get away. */
+function checkGait() {
+  const took: Record<string, number> = {};
+  for (const difficulty of ['easy', 'normal', 'hard'] as Difficulty[]) {
+    const settings = sanitizeSettings({ difficulty, impostors: 1 }, DEFAULT_SETTINGS);
+    const specs: PlayerSpec[] = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, name: COLORS[i].en, color: i, isBot: true, personality: PERSONALITIES[i] }));
+    const game = new Game({ settings, players: specs, lang: 'en', seed: 11 });
+    const director = new BotDirector(game);
+    while (game.phase !== 'play') game.step(0.05);
+    const brain = director.brains.get(1)! as unknown as { moveTo(x: number, y: number, dt: number): boolean };
+    const me = game.players[0];
+    let real = 0, ideal = 0;
+    for (let k = 0; k < 24; k++) {
+      const goal = STATIONS[(k * 7 + 3) % STATIONS.length];
+      const path = game.nav.path(me.x, me.y, goal.x, goal.y);
+      if (path.length < 2) continue;
+      ideal += path.reduce((a, p, i) => a + Math.hypot(p.x - (path[i - 1] ?? me).x, p.y - (path[i - 1] ?? me).y), 0) / game.speedOf(me);
+      let t = 0;
+      while (!brain.moveTo(goal.x, goal.y, 0.05) && t < 60) { game.time += 0.05; t += 0.05; }
+      if (t >= 60) throw new Error(`gait: a ${difficulty} bot never arrived`);
+      real += t;
+    }
+    took[difficulty] = real / ideal;
+  }
+  const { easy, normal, hard } = took;
+  if (!(hard < normal && normal < easy && normal > 1.1 && hard < 1.15)) throw new Error(`gait: ${JSON.stringify(took)}`);
+  console.log(`gait: time against the ideal route: easy ${easy.toFixed(2)}x, normal ${normal.toFixed(2)}x, hard ${hard.toFixed(2)}x`);
+}
+
 const n = Number(process.argv[2] ?? 30);
-if (process.argv[3] !== 'chat') checkSight();
+if (process.argv[3] !== 'chat') { checkSight(); checkGait(); }
 if (process.argv[3] === 'chat') {
   const r = playMatch({ seed: n, players: 8, impostors: 2, difficulty: 'hard', keepChat: true, lang: (process.argv[4] as Lang) ?? 'en' });
   console.log(r.chat.join('\n'));

@@ -27,7 +27,7 @@ Bis zu **15 Figuren** in 15 Farben spielen in einer Runde, mit bis zu 3 Saboteur
 - Verstecker können sich in Lüftungsschächten verbergen (begrenzt oft und nur kurz).
 - Eine **Gefahrenanzeige** unter der Uhr zeigt in fünf Stufen, wie nah der Sucher ist. Dazu setzt eine Verfolgungsmusik mit E-Gitarren ein, die mit jeder Stufe lauter und dichter wird; ein Herzschlag und ein roter Rand kommen dazu. Die Anzeige samt Musik kann der Host abschalten.
 - In der Schlussjagd (voreingestellt die letzten 30 Sekunden) wird der Sucher schneller und sieht regelmäßig kurz, wo die Verstecker sind. Die Musik zieht an.
-- Wähle den Modus im Einzelspieler oder als Host in der Lobby. Der Sucher hat es in kleinen Runden leichter: In Bot-Partien auf „Normal“ gewannen die Verstecker zu fünft etwa jede fünfte Runde, zu zwölft etwa zwei von drei.
+- Wähle den Modus im Einzelspieler oder als Host in der Lobby. Der Sucher hat es in kleinen Runden leichter: In Bot-Partien auf „Normal“ gewannen die Verstecker zu fünft etwa jede zweite Runde, zu zwölft etwa neun von zehn. Ist dir der Sucher zu harmlos, erhöhe sein Tempo oder wähle „Schwer“.
 
 ## Spezialrollen
 
@@ -265,6 +265,8 @@ Verhalten bei Problemen:
 - **Einzelspieler:** Anzahl (3 bis 14), Schwierigkeit, Zahl der Saboteure und deine Wunschrolle.
 - **Mehrspieler:** Der Host nutzt **+ Bot** oder **Mit Bots füllen** und entfernt Bots mit ✕. Menschen und Bots sind in der Liste gekennzeichnet. Ist die Lobby voll, ersetzt ein beitretender Mensch einen Bot.
 - Höchstzahl an Saboteuren: 1 bis 5 Teilnehmer, 2 ab 6, 3 ab 9.
+
+Die Bots laufen absichtlich nicht perfekt: Sie weichen von der Ideallinie ab, zögern kurz, reagieren als Verfolger verzögert und flüchten nicht immer auf dem besten Weg. Auf „Leicht“ ist das deutlich zu merken, auf „Schwer“ kaum.
 
 Jeder Bot hat eine Persönlichkeit (z. B. ruhig, logisch, nervös, manipulativ), merkt sich, was er gesehen hat, führt Verdachtswerte und spricht in Sitzungen. Er versteht Chatnachrichten auf Deutsch und Englisch über Stichwörter: wen du beschuldigst, wo du warst, was du gesehen haben willst. Es ist kein Sprachmodell, freie oder ironische Sätze versteht er oft nicht.
 

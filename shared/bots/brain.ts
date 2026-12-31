@@ -29,6 +29,12 @@ export class Brain {
   protected pathTarget: Point | null = null;
   protected stuckFor = 0;
   private lastPos = { x: 0, y: 0 };
+  // how this bot is walking right now
+  private sway = 0;
+  private swayTo = 0;
+  private swayAt = 0;
+  private haltUntil = 0;
+  private aimed: { id: number; x: number; y: number; until: number } | null = null;
   private seeTimer: number;
   private thinkTimer: number;
   private bodyNoticed = new Map<number, number>();  // body id -> time to react
@@ -534,10 +540,39 @@ export class Brain {
     const wd = Math.hypot(wp.x - me.x, wp.y - me.y);
     if (wd < 6) { this.path.shift(); return this.path.length === 0; }
     this.lastPos.x = me.x; this.lastPos.y = me.y;
-    g.drive(me, wp.x - me.x, wp.y - me.y, dt);
+    if (!this.stride(wp.x - me.x, wp.y - me.y, dt)) return false;
     const moved = Math.hypot(me.x - this.lastPos.x, me.y - this.lastPos.y);
     this.stuckFor = moved < g.speedOf(me) * dt * 0.3 && wd > 14 ? this.stuckFor + dt : 0;
     return false;
+  }
+
+  /**
+   * One step towards a waypoint, the way a person would take it: a little off the
+   * line, not quite at full speed, sometimes stopping short to think. Without this
+   * nobody at a keyboard or a thumb stick can keep up. False while standing still.
+   */
+  private stride(dx: number, dy: number, dt: number): boolean {
+    const g = this.game, me = this.me, s = this.skill;
+    if (g.time >= this.swayAt) {
+      this.swayAt = g.time + this.rng.range(0.5, 1.3);
+      this.swayTo = this.rng.range(-s.sway, s.sway);
+      if (this.rng.chance(s.halt)) this.haltUntil = g.time + this.rng.range(0.25, 0.7);
+    }
+    if (g.time < this.haltUntil) return false;
+    this.sway += (this.swayTo - this.sway) * Math.min(1, dt * 5);
+    const len = Math.hypot(dx, dy);
+    // walk straight through doorways and around the last corner
+    const off = len > 45 && this.stuckFor === 0 ? this.sway : 0;
+    const a = Math.atan2(dy, dx) + off;
+    g.drive(me, Math.cos(a) * len, Math.sin(a) * len, dt * s.pace);
+    return true;
+  }
+
+  /** Where a chaser believes its target is: a moment behind, unless it is close. */
+  private sighted(t: Player, keep: number): Point {
+    if (Math.hypot(t.x - this.me.x, t.y - this.me.y) < keep + 60) return t;
+    if (!this.aimed || this.aimed.id !== t.id || this.game.time >= this.aimed.until) this.aimed = { id: t.id, x: t.x, y: t.y, until: this.game.time + this.skill.slow };
+    return this.aimed;
   }
 
   protected act(dt: number) {
@@ -557,7 +592,8 @@ export class Brain {
         if (!seen) { this.goal = null; break; }
         const visible = this.visible.includes(t);
         const keep = (this.hostile || me.perk === 'sheriff') && me.killCd <= 0 ? this.killRange * 0.7 : 85;
-        if (this.moveTo(visible ? t.x : seen.x, visible ? t.y : seen.y, dt, keep) && !visible) this.goal = null;
+        const spot = visible ? this.sighted(t, keep) : seen;
+        if (this.moveTo(spot.x, spot.y, dt, keep) && !visible) this.goal = null;
         break;
       }
       case 'task': {

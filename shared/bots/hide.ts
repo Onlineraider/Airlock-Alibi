@@ -17,6 +17,7 @@ export class HideBrain extends Brain {
   private reactAt = 0;
   private replanAt = 0;
   private ventSince = 0;
+  private reach = { id: 0, since: 0 };   // seeker: who is close enough to be caught, and since when
 
   private get caution(): number {
     const p = this.me.personality;
@@ -102,9 +103,11 @@ export class HideBrain extends Brain {
   private tryCatch() {
     const g = this.game, me = this.me;
     if (me.killCd > 0 || g.held(me) || g.time < this.reactAt) return;
-    for (const p of this.visible) {
-      if (p.role === 'crew' && p.alive && !p.vent && Math.hypot(p.x - me.x, p.y - me.y) <= this.killRange && g.action(this.id, { t: 'kill', target: p.id })) return;
-    }
+    const p = this.visible.find((q) => q.role === 'crew' && q.alive && !q.vent && Math.hypot(q.x - me.x, q.y - me.y) <= this.killRange);
+    if (!p) { this.reach.id = 0; return; }
+    // a hand needs a moment: whoever only brushes past can get away
+    if (this.reach.id !== p.id) this.reach = { id: p.id, since: g.time };
+    if (g.time - this.reach.since >= this.skill.slow) g.action(this.id, { t: 'kill', target: p.id });
   }
 
   // ---------------------------------------------------------------- hiders
@@ -168,6 +171,8 @@ export class HideBrain extends Brain {
       if (margin > safest) { safest = margin; pick = o.c; }
       if (margin > Math.min(tl, 190)) break;
     }
+    // in a panic people do not always pick the best way out
+    if (this.rng.chance(this.skill.blunder)) pick = this.rng.pick(options).c;
     this.drop();
     this.goal = { g: 'walk', x: pick.x, y: pick.y, why: 'escape' };
   }

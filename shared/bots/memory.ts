@@ -12,12 +12,18 @@ export interface Skill {
   care: number;            // impostor: tolerated witness risk before killing
   vent: number;            // impostor: chance to use vents
   plan: number;            // impostor: chance to use sabotage cleverly
+  // nobody walks like a route planner
+  pace: number;       // share of full speed
+  sway: number;       // radians off the ideal line, at most
+  halt: number;       // chance per stretch to stop and think for a moment
+  slow: number;       // seconds a chaser is behind: where to run and when to strike
+  blunder: number;    // chance to flee the second best way
 }
 
 export const SKILLS: Record<Difficulty, Skill> = {
-  easy: { react: [0.9, 2.2], noise: 1.1, memory: 30, contradictions: false, watchTasks: false, care: 0.9, vent: 0.2, plan: 0.25 },
-  normal: { react: [0.5, 1.3], noise: 0.45, memory: 75, contradictions: true, watchTasks: true, care: 0.45, vent: 0.55, plan: 0.6 },
-  hard: { react: [0.25, 0.7], noise: 0.12, memory: 240, contradictions: true, watchTasks: true, care: 0.1, vent: 0.8, plan: 0.9 },
+  easy: { react: [0.9, 2.2], noise: 1.1, memory: 30, contradictions: false, watchTasks: false, care: 0.9, vent: 0.2, plan: 0.25, pace: 0.84, sway: 0.5, halt: 0.14, slow: 0.5, blunder: 0.35 },
+  normal: { react: [0.5, 1.3], noise: 0.45, memory: 75, contradictions: true, watchTasks: true, care: 0.45, vent: 0.55, plan: 0.6, pace: 0.91, sway: 0.34, halt: 0.08, slow: 0.3, blunder: 0.2 },
+  hard: { react: [0.25, 0.7], noise: 0.12, memory: 240, contradictions: true, watchTasks: true, care: 0.1, vent: 0.8, plan: 0.9, pace: 0.97, sway: 0.14, halt: 0.02, slow: 0.12, blunder: 0.05 },
 };
 
 export interface Trait {
