@@ -53,12 +53,20 @@ function hideReveal(view: View): Cine {
     .map((p) => ({ color: p.color, look: p.look, name: p.name, mood: (p.id === seeker.id ? 'angry' : seeking ? 'idle' : 'shock') as Mood, you: p.id === me.id }));
   const line = lineup(members, members.length > 7 ? 48 : 76);
   audio.reveal(seeking);
+  const def = me.perk ? roleDef(me.perk) : null;
+  const title = h('h1', {}, def ? roleName(def) : seeking ? t('roleSeeker') : t('roleHider'));
+  if (def) title.style.color = def.color;
+  // the hiders are told what kind of seeker is after them
+  const threat = !seeking && view.hide!.seekerRole ? roleDef(view.hide!.seekerRole) : null;
   const el = stage(seeking ? 'reveal imp' : 'reveal crew',
     h('p', { class: 'small-line' }, t('youAre')),
-    h('h1', {}, seeking ? t('roleSeeker') : t('roleHider')),
-    h('p', {}, seeking ? t('revealSeeker') : t('revealHider')),
+    def ? h('div', { class: 'role-mark', 'aria-hidden': 'true' }, def.icon) : null,
+    title,
+    def ? h('p', { class: 'team' }, seeking ? t('roleSeeker') : t('roleHider')) : null,
+    h('p', {}, def ? def.about[lang()] : seeking ? t('revealSeeker') : t('revealHider')),
     line.row,
-    seeking ? null : h('p', { class: 'dim' }, t('seekerIs', { p: seeker.name })));
+    seeking ? null : h('p', { class: 'dim' }, t('seekerIs', { p: seeker.name })),
+    threat ? h('p', { class: 'love' }, `${threat.icon} ${t('seekerRole', { r: roleName(threat) })} ${threat.about[lang()]}`) : null);
   return { el, dispose: () => { line.stop(); el.remove(); } };
 }
 

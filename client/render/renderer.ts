@@ -254,14 +254,16 @@ export class Renderer {
     }
 
     this.drawBombs(f, onScreen);
+    this.drawTricks(f, onScreen);
 
     // characters, drawn back to front
     const list: { id: number; y: number; draw: () => void }[] = [];
     for (const { p, a, self, dead, moving } of this.updateActors(f, dt)) {
-      if (self && me.vent) continue;
+      if (self && (me.vent || v.hide?.crates.some((q) => q.own))) continue;
       if (!onScreen(a.x, a.y)) continue;
       list.push({ id: p.id, y: a.y, draw: () => this.drawPlayer(f, p.id, a, dead, moving) });
     }
+    for (const q of v.hide?.crates ?? []) if (onScreen(q.x, q.y)) list.push({ id: -1, y: q.y, draw: () => drawCrate(c, q.x, q.y, q.own, f.time) });
     list.sort((a, b) => a.y - b.y);
     for (const e of list) e.draw();
 
@@ -315,6 +317,11 @@ export class Renderer {
         c.fillStyle = `rgba(255,60,80,${0.22 + pulse * 0.2})`;
         c.beginPath(); c.ellipse(0, 0, 32 + pulse * 6, 14 + pulse * 2, 0, 0, Math.PI * 2); c.fill();
       }
+      // a snare round the ankles, or a poltergeist dragging at them
+      if (id === v.you.id && v.hide && (v.hide.stuck > 0 || v.hide.slowed)) {
+        c.strokeStyle = v.hide.slowed ? '#b794ff' : '#ff7a59'; c.lineWidth = 4; c.setLineDash([6, 5]); c.lineDashOffset = f.time * 20;
+        c.beginPath(); c.ellipse(0, -2, 30, 12, 0, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+      }
       if (id === v.you.id) {
         c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2;
         c.beginPath(); c.ellipse(0, 1, 22, 8.5, 0, 0, Math.PI * 2); c.stroke();
@@ -344,7 +351,7 @@ export class Renderer {
       const a = this.actors.get(p.id);
       const self = p.id === v.you.id;
       // jammed suits carry no names
-      if (!a || p.left || v.camo || (!self && !p.visible) || (self && v.you.vent)) continue;
+      if (!a || p.left || v.camo || (!self && !p.visible) || (self && (v.you.vent || v.hide?.crates.some((q) => q.own)))) continue;
       const x = (a.x - this.cam.x) * zoom + this.w / 2 + sx;
       // tall hats push the name up
       const hat = unpackLook(p.look).hat;
@@ -396,6 +403,37 @@ export class Renderer {
       c.font = '800 16px "Oxanium", system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
       c.lineWidth = 4; c.strokeStyle = '#05070f'; c.strokeText(String(Math.ceil(b.left)), 0, -30);
       c.fillStyle = '#fff'; c.fillText(String(Math.ceil(b.left)), 0, -30);
+      c.restore();
+    }
+  }
+
+  /** Footprints and snares lie on the floor, under everybody. */
+  private drawTricks(f: Frame, onScreen: (x: number, y: number, pad?: number) => boolean) {
+    const c = this.ctx, hd = f.view.hide;
+    if (!hd) return;
+    hd.tracks.forEach((q, i) => {
+      if (!onScreen(q.x, q.y)) return;
+      c.globalAlpha = 0.9 * (1 - q.age * 0.75);
+      c.fillStyle = '#ff9a3d';
+      // two soles side by side, never exactly in line
+      for (const side of [-1, 1]) { c.beginPath(); c.ellipse(q.x + side * 6, q.y + 14 + side * ((i % 2) * 3), 4, 6, side * 0.2, 0, Math.PI * 2); c.fill(); }
+    });
+    c.globalAlpha = 1;
+    for (const trap of hd.traps) {
+      if (!onScreen(trap.x, trap.y)) continue;
+      c.save();
+      c.translate(trap.x, trap.y + 14);
+      c.fillStyle = 'rgba(20,14,18,.75)';
+      c.beginPath(); c.ellipse(0, 0, 22, 10, 0, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#c9ced8'; c.lineWidth = 3;
+      c.beginPath(); c.ellipse(0, 0, 18, 8, 0, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = '#e8ecf5';
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2, x = Math.cos(a) * 17, y = Math.sin(a) * 7.5;
+        c.beginPath(); c.moveTo(x - 3, y); c.lineTo(x + 3, y); c.lineTo(x * 0.62, y * 0.4 - 5); c.closePath(); c.fill();
+      }
+      c.fillStyle = Math.sin(f.time * 5) > 0 ? '#ff4d3d' : '#7a2a2a';
+      c.beginPath(); c.arc(0, 0, 3, 0, Math.PI * 2); c.fill();
       c.restore();
     }
   }
@@ -621,4 +659,27 @@ function castRay(x: number, y: number, dx: number, dy: number, max: number, clos
     }
   }
   return max;
+}
+
+/** A piece of cargo that may or may not be holding its breath. */
+function drawCrate(c: CanvasRenderingContext2D, x: number, y: number, own: boolean, t: number) {
+  c.save();
+  c.translate(x, y + 15);
+  c.fillStyle = 'rgba(0,0,0,.35)';
+  c.beginPath(); c.ellipse(0, 2, 30, 10, 0, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = '#05070f'; c.lineWidth = 3; c.lineJoin = 'round';
+  c.fillStyle = '#b77f3f'; c.beginPath(); c.roundRect(-25, -40, 50, 42, 4); c.fill(); c.stroke();
+  c.fillStyle = '#d9a45b'; c.beginPath(); c.moveTo(-25, -40); c.lineTo(-18, -51); c.lineTo(32, -51); c.lineTo(25, -40); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = '#8f5f2c'; c.beginPath(); c.moveTo(25, -40); c.lineTo(32, -51); c.lineTo(32, -9); c.lineTo(25, 2); c.closePath(); c.fill(); c.stroke();
+  c.strokeStyle = '#6e451d'; c.lineWidth = 5;
+  c.beginPath(); c.moveTo(-19, -34); c.lineTo(19, -4); c.stroke();
+  c.strokeRect(-20, -35, 40, 32);
+  // your own crate has somebody peeking out of it
+  if (own) {
+    c.fillStyle = '#0b1020'; c.beginPath(); c.roundRect(-13, -28, 26, 10, 5); c.fill();
+    const blink = t % 3 < 0.14 ? 0.6 : 3;
+    c.fillStyle = '#fff';
+    for (const dx of [-5, 5]) { c.beginPath(); c.ellipse(dx, -23, 3, blink, 0, 0, Math.PI * 2); c.fill(); }
+  }
+  c.restore();
 }

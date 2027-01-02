@@ -1,10 +1,12 @@
 // Headless matches with bots only: exercises the rules and the AI and reports
 // balance figures. Usage: node tools/test.mjs [matches]
-// SIGHT=3d plays the same matches by flashlight.
+// SIGHT=3d plays the same matches by flashlight, HIDE_ROLES=none|mix|chaos picks
+// the special roles of hide and seek.
 import { Game } from '../shared/game';
 import { BotDirector } from '../shared/bots/director';
 import { DEFAULT_SETTINGS, PERSONALITIES, COLORS, sanitizeSettings } from '../shared/constants';
 import { BUTTON, STATIONS } from '../shared/map';
+import { HIDE_PRESETS } from '../shared/roles';
 import type { Difficulty, Lang, PlayerSpec, ViewMode } from '../shared/types';
 
 const view: ViewMode = process.env.SIGHT === '3d' ? '3d' : '2d';
@@ -61,7 +63,8 @@ export function playMatch(opts: { seed: number; players: number; impostors: numb
 
 /** Hide and seek with bots only: who wins, how long, how much gets caught. */
 function playHide(seed: number, players: number, difficulty: Difficulty) {
-  const settings = sanitizeSettings({ mode: 'hide', difficulty, view }, DEFAULT_SETTINGS);
+  const roles = HIDE_PRESETS.find((p) => p.id === (process.env.HIDE_ROLES || 'mix'))!.roles;
+  const settings = sanitizeSettings({ mode: 'hide', difficulty, view, hideRoles: roles }, DEFAULT_SETTINGS);
   const specs: PlayerSpec[] = Array.from({ length: players }, (_, i) => ({ id: i + 1, name: COLORS[i].en, color: i, isBot: true, personality: PERSONALITIES[(i + seed) % PERSONALITIES.length] }));
   const game = new Game({ settings, players: specs, lang: 'en', seed });
   const director = new BotDirector(game);

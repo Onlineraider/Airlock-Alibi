@@ -65,7 +65,7 @@ export class RoleHud {
   update(v: View) {
     const me = v.you;
     const def = me.perk ? roleDef(me.perk) : null;
-    const show = !v.hide && v.phase === 'play' && (!!def || me.love !== null || me.intel.length > 0);
+    const show = v.phase === 'play' && (!!def || me.love !== null || me.intel.length > 0);
     this.el.hidden = !show;
     if (show) {
       const info = facts(v);

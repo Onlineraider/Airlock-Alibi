@@ -3,7 +3,9 @@
 // Neither gets to know more than a human in the same seat.
 import type { GameEvent, Player } from '../types';
 import { ROOMS, STATIONS, VENTS, roomAt, roomCenter, vent } from '../map';
-import { VENT_RANGE } from '../constants';
+import { FLASH_RANGE, HAUNT_RANGE, VENT_RANGE } from '../constants';
+import { invisible } from '../abilities';
+import { crated } from '../hideroles';
 import type { Point } from '../nav';
 import { Brain } from './brain';
 
@@ -18,6 +20,12 @@ export class HideBrain extends Brain {
   private replanAt = 0;
   private ventSince = 0;
   private reach = { id: 0, since: 0 };   // seeker: who is close enough to be caught, and since when
+  private heardNoises = new Set<string>();
+  private lastSeen = 0;                  // seeker: when somebody was last in sight
+  private trapAt = 0;
+  private freezeUntil = 0;               // hider: holding still for an echo
+  private echoSeen = false;
+  private actAt = 0;                     // earliest next use of a role's button
 
   private get caution(): number {
     const p = this.me.personality;
@@ -40,9 +48,22 @@ export class HideBrain extends Brain {
 
   protected override think() {
     const me = this.me;
-    if (!me.alive) { if (!this.goal) this.chooseRoutine(); return; }
+    if (!me.alive) {
+      if (me.perk === 'poltergeist' && me.abilityCd <= 0 && this.haunt()) return;
+      if (!this.goal) this.chooseRoutine();
+      return;
+    }
     if (this.isImp) this.seek();
     else this.stayHidden();
+  }
+
+  /** A poltergeist drifts over to the seeker to make a nuisance of itself. */
+  private haunt(): boolean {
+    const g = this.game, me = this.me, s = g.seeker();
+    if (!s || g.headStart > 0 || invisible(s)) return false;
+    if (Math.hypot(s.x - me.x, s.y - me.y) < HAUNT_RANGE - 20) { g.action(this.id, { t: 'ability' }); return false; }
+    this.goal = { g: 'walk', x: s.x, y: s.y, why: 'seek' };
+    return true;
   }
 
   // ---------------------------------------------------------------- seeker
@@ -57,24 +78,40 @@ export class HideBrain extends Brain {
     if (g.held(me)) { this.goal = null; return; }
     this.searched.set(roomAt(me.x, me.y), now);
     const dist = (p: Point) => Math.hypot(p.x - me.x, p.y - me.y);
-    const seen = this.visible.filter((p) => p.role === 'crew');
+    const seen: { id: number; x: number; y: number }[] = this.targets();
     if (seen.length) {
+      this.lastSeen = now;
       // stick to one target instead of zigzagging between two
       const cur = seen.find((p) => p.id === this.quarry?.id);
       const near = [...seen].sort((a, b) => dist(a) - dist(b))[0];
       const t = cur && dist(cur) < dist(near) + 90 ? cur : near;
       if (!this.quarry || this.quarry.id !== t.id) this.reactAt = now + this.reaction() * 0.7;
       this.quarry = { id: t.id, x: t.x, y: t.y, t: now };
-      if (this.goal?.g !== 'follow' || this.goal.target !== t.id) this.goal = { g: 'follow', target: t.id, until: now + 8 };
+      this.seekerRole(t);
+      // a double cannot be followed like a person, only run after
+      if (!g.player(t.id)) this.goal = { g: 'walk', x: t.x, y: t.y, why: 'seek' };
+      else if (this.goal?.g !== 'follow' || this.goal.target !== t.id) this.goal = { g: 'follow', target: t.id, until: now + 8 };
       else this.goal.until = now + 8;
       return;
     }
+    this.seekerRole(null);
     // footsteps through the walls, and the pings of the final hunt
     for (const p of g.players) {
       if (p.id === me.id || !p.alive || p.vent || !p.moving || dist(p) > this.hearing()) continue;
       if (this.rng.chance(0.12)) this.lead = { x: p.x + this.rng.range(-70, 70), y: p.y + this.rng.range(-70, 70), t: now };
     }
-    const pings = g.viewFor(me.id).hide?.pings ?? [];
+    const view = g.viewFor(me.id).hide;
+    // something rattled somewhere: worth a look, unless it sounds like a trick
+    for (const n of view?.noises ?? []) {
+      const key = `${n.x}.${n.y}`;
+      if (this.heardNoises.has(key)) continue;
+      this.heardNoises.add(key);
+      if (this.rng.chance(g.settings.difficulty === 'hard' ? 0.65 : 0.8)) this.lead = { x: n.x, y: n.y, t: now };
+    }
+    // the freshest footprints point the way
+    const track = view?.tracks.filter((q) => dist(q) > 60).sort((a, b) => a.age - b.age)[0];
+    if (track) this.lead = { x: track.x, y: track.y, t: now };
+    const pings = view?.pings ?? [];
     if (pings.length) {
       const p = [...pings].sort((a, b) => dist(a) - dist(b))[0];
       this.lead = { x: p.x, y: p.y, t: now };
@@ -100,10 +137,38 @@ export class HideBrain extends Brain {
     this.goal = { g: 'walk', x: spot.x + this.rng.range(-20, 20), y: spot.y + this.rng.range(-20, 20), why: 'patrol' };
   }
 
+  /** Everybody the seeker takes for a hider right now, doubles included. */
+  private targets(): { id: number; x: number; y: number }[] {
+    const g = this.game, me = this.me;
+    const doubles = (g.roles?.decoys ?? []).filter((d) => g.canSeePoint(me, d.x, d.y));
+    return [...this.visible.filter((p) => p.role === 'crew'), ...doubles];
+  }
+
+  /** The seeker's button, used about as sensibly as a person would. */
+  private seekerRole(target: { x: number; y: number } | null) {
+    const g = this.game, me = this.me, now = g.time;
+    if (!me.perk || now < this.actAt) return;
+    const use = () => { this.actAt = now + 1; g.action(this.id, { t: 'ability' }); };
+    const gap = target ? Math.hypot(target.x - me.x, target.y - me.y) : Infinity;
+    if (me.perk === 'shade') {
+      if (me.abilityLeft > 0) { if (gap <= this.killRange * 0.9) use(); }
+      else if (me.abilityCd <= 0 && ((target && gap > 190) || (!target && this.lead && now - this.lead.t < 3))) use();
+      return;
+    }
+    if (me.abilityCd > 0 || me.abilityLeft > 0) return;
+    if (me.perk === 'trapper') {
+      // work places are where hiders have to go
+      if (target || now < this.trapAt || !STATIONS.some((s) => Math.hypot(s.x - me.x, s.y - me.y) < 70)) return;
+      if (g.roles!.traps.some((t) => Math.hypot(t.x - me.x, t.y - me.y) < 220)) return;
+      this.trapAt = now + 3;
+      if (this.rng.chance(0.3 + this.skill.plan * 0.5)) use();
+    } else if (!target && now - this.lastSeen > 4 && this.rng.chance(this.skill.plan * 0.5 + 0.1)) use();
+  }
+
   private tryCatch() {
     const g = this.game, me = this.me;
-    if (me.killCd > 0 || g.held(me) || g.time < this.reactAt) return;
-    const p = this.visible.find((q) => q.role === 'crew' && q.alive && !q.vent && Math.hypot(q.x - me.x, q.y - me.y) <= this.killRange);
+    if (me.killCd > 0 || g.held(me) || invisible(me) || g.time < this.reactAt) return;
+    const p = this.targets().find((q) => Math.hypot(q.x - me.x, q.y - me.y) <= this.killRange);
     if (!p) { this.reach.id = 0; return; }
     // a hand needs a moment: whoever only brushes past can get away
     if (this.reach.id !== p.id) this.reach = { id: p.id, since: g.time };
@@ -120,6 +185,7 @@ export class HideBrain extends Brain {
       if (!this.threat || now - this.threat.t > 3) this.reactAt = now + this.reaction() * 0.6;
       this.threat = { x: seeker.x, y: seeker.y, t: now };
     }
+    if (this.hiderRole(seeker)) return;
     const th = this.threat;
     const gap = th ? Math.hypot(th.x - me.x, th.y - me.y) : Infinity;
     if (th && now - th.t < 3 && gap < 560 && now >= this.reactAt) { this.flee(th, !!seeker); return; }
@@ -134,6 +200,54 @@ export class HideBrain extends Brain {
       this.drop();
     }
     if (!this.goal) this.chooseRoutine();
+  }
+
+  /** True while the role decides what happens next: stay a crate, freeze for an echo. */
+  private hiderRole(seeker: Player | undefined): boolean {
+    const g = this.game, me = this.me, now = g.time;
+    const gap = seeker ? Math.hypot(seeker.x - me.x, seeker.y - me.y) : Infinity;
+    // everybody hears an echo charging up
+    const charging = g.roles!.echoIn > 0;
+    if (charging && !this.echoSeen) {
+      const wits = g.settings.difficulty === 'hard' ? 0.85 : g.settings.difficulty === 'easy' ? 0.4 : 0.65;
+      if (this.rng.chance(wits) && gap > 230) this.freezeUntil = now + g.roles!.echoIn + 0.2;
+    }
+    this.echoSeen = charging;
+    if (now < this.freezeUntil) {
+      if (gap > 170) { this.drop(); this.goal = { g: 'idle', until: this.freezeUntil }; return true; }
+      this.freezeUntil = 0;
+    }
+    if (crated(me)) {
+      // hold still until it has been quiet for a while
+      if (!seeker && now - (this.threat?.t ?? -9) > 4 && me.abilityLeft < 5) g.action(this.id, { t: 'ability' });
+      else { this.goal = { g: 'idle', until: now + 0.5 }; return true; }
+      return false;
+    }
+    if (!me.perk || now < this.actAt || me.abilityCd > 0 || me.abilityLeft > 0 || me.vent) return false;
+    const danger = g.dangerFor(me);
+    const use = () => { this.actAt = now + 1.5; return g.action(this.id, { t: 'ability' }); };
+    const keen = (k: number) => { this.actAt = now + 0.6; return this.rng.chance(k * (0.5 + this.skill.plan * 0.5)); };
+    switch (me.perk) {
+      case 'crate':
+        // only where nobody is looking, otherwise it fools nobody
+        if (!seeker && danger > 0.35 && keen(0.45) && use()) { this.drop(); this.goal = { g: 'idle', until: now + 0.5 }; return true; }
+        break;
+      case 'flash':
+        if (seeker && gap < FLASH_RANGE - 20 && keen(0.8)) use();
+        break;
+      case 'decoy':
+        if (seeker && gap < 380 && keen(0.6)) {
+          // send the double off sideways, away from the seeker's line
+          const a = Math.atan2(me.y - seeker.y, me.x - seeker.x) + (this.rng.chance(0.5) ? 1.2 : -1.2);
+          g.action(this.id, { t: 'aim', a });
+          use();
+        }
+        break;
+      case 'ventriloquist':
+        if (!seeker && danger > 0.3 && keen(0.5)) use();
+        break;
+    }
+    return false;
   }
 
   private ventNearby(range: number): string | null {

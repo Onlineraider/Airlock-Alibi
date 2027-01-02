@@ -7,7 +7,7 @@
 //
 // This module and three.js are loaded only when somebody uses 3D.
 import {
-  AdditiveBlending, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, HemisphereLight, Mesh, MeshBasicMaterial, NeutralToneMapping,
+  AdditiveBlending, BoxGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, SRGBColorSpace,
   BasicShadowMap, PCFShadowMap, PerspectiveCamera, PMREMGenerator, PointLight, RingGeometry, Scene, WebGLRenderer, type Texture, type WebGLRenderTarget,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -73,6 +73,9 @@ export class FirstPerson {
   private ringGeo = new RingGeometry(0.8, 1, 48).rotateX(-Math.PI / 2);
   private beamGeo = new CylinderGeometry(1, 1, 1, 24, 1, true);
   private beamTex: Texture | null = null;
+  private crates: Mesh<BoxGeometry, MeshStandardMaterial>[] = [];
+  private crateGeo = new BoxGeometry(34, 34, 34);
+  private crateMat: MeshStandardMaterial | null = null;
   private used = 0;
   private lit = 0;
   private built = '';
@@ -333,6 +336,41 @@ export class FirstPerson {
       this.beam(beams++, b.x, b.y, '#ff5a46', on ? 0.45 : 0.12);
     }
     for (let i = beams; i < this.beams.length; i++) this.beams[i].visible = false;
+    this.tricks(f);
+  }
+
+  /** What the hide and seek roles leave in the station: crates, snares, footprints. */
+  private tricks(f: Frame) {
+    const hd = f.view.hide;
+    for (const q of hd?.tracks.slice(-90) ?? []) this.ring(q.x, q.y, 20, '#ff9a3d', 0.9 * (1 - q.age * 0.75), 1.7);
+    for (const q of hd?.traps ?? []) {
+      this.ring(q.x, q.y, 44, '#dfe4ee', 0.9, 2);
+      this.ring(q.x, q.y, 28, '#8f97a8', 0.9, 2.2);
+      this.ring(q.x, q.y, 9, Math.sin(f.time * 5) > 0 ? '#ff4d3d' : '#7a2a2a', 1, 2.4);
+    }
+    const crates = hd?.crates.filter((q) => !q.own) ?? [];
+    crates.forEach((q, i) => {
+      let m = this.crates[i];
+      if (!m) {
+        if (!this.crateMat) {
+          const map = painted(64, 64, (c) => {
+            c.fillStyle = '#b77f3f'; c.fillRect(0, 0, 64, 64);
+            c.strokeStyle = '#6e451d'; c.lineWidth = 7; c.strokeRect(4, 4, 56, 56);
+            c.beginPath(); c.moveTo(8, 8); c.lineTo(56, 56); c.stroke();
+          });
+          map.colorSpace = SRGBColorSpace;
+          this.crateMat = new MeshStandardMaterial({ map, roughness: 0.85 });
+        }
+        m = new Mesh(this.crateGeo, this.crateMat);
+        m.castShadow = m.receiveShadow = true;
+        this.crates[i] = m;
+        this.scene.add(m);
+      }
+      m.visible = true;
+      m.position.set(q.x, 17, q.y);
+      m.rotation.y = ((q.x * 7 + q.y * 13) % 157) / 100;
+    });
+    for (let i = crates.length; i < this.crates.length; i++) this.crates[i].visible = false;
   }
 
   /** Bring the figures up to date with who can be seen. */
@@ -471,6 +509,15 @@ export class FirstPerson {
       for (let i = 0; i < 7; i++) c.fillRect(0, i * step - step * 0.3, W, step * 0.6);
     }
     if (!f.cinematic) this.names(f, actors, far);
+    // peeping out of your own crate
+    if (v.hide?.crates.some((q) => q.own)) {
+      c.fillStyle = 'rgba(74,45,18,.96)';
+      c.fillRect(0, 0, W, H * 0.3); c.fillRect(0, H * 0.7, W, H * 0.3);
+      c.fillRect(0, H * 0.3, W * 0.12, H * 0.4); c.fillRect(W * 0.88, H * 0.3, W * 0.12, H * 0.4);
+      c.strokeStyle = '#2a1807'; c.lineWidth = 6;
+      c.strokeRect(W * 0.12, H * 0.3, W * 0.76, H * 0.4);
+      for (let i = 1; i < 5; i++) { c.beginPath(); c.moveTo(0, (H * 0.3 * i) / 5); c.lineTo(W, (H * 0.3 * i) / 5); c.moveTo(0, H * 0.7 + (H * 0.3 * i) / 5); c.lineTo(W, H * 0.7 + (H * 0.3 * i) / 5); c.stroke(); }
+    }
     if (v.phase === 'play') {
       this.pointers(f);
       this.radar(f, actors);

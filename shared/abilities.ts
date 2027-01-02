@@ -11,13 +11,13 @@ export const isNeutral = (p: Player) => !!p.perk && roleDef(p.perk).team === 'ne
 /** Belongs to the crew: their tasks count and they win with the crew. */
 export const isCrew = (p: Player) => p.role === 'crew' && !isNeutral(p);
 export const hasZap = (p: Player) => p.role === 'imp' || p.perk === 'wolf' || p.perk === 'sheriff';
-export const invisible = (p: Player) => p.perk === 'phantom' && p.alive && p.abilityLeft > 0;
+export const invisible = (p: Player) => (p.perk === 'phantom' || p.perk === 'shade') && p.alive && p.abilityLeft > 0;
 export const protectedNow = (p: Player) => p.shield !== null || p.guard > 0;
 
 export const cooldownOf = (g: Game, p: Player) => (p.perk ? (roleDef(p.perk).cooldown ?? 0) * g.settings.abilityCooldown : 0);
 
 /** Put a role on a player with everything that comes with it. */
-function give(g: Game, p: Player, id: RoleId) {
+export function give(g: Game, p: Player, id: RoleId) {
   p.perk = id;
   p.charges = roleDef(id).charges ?? 0;
   p.abilityCd = Math.min(10, cooldownOf(g, p));

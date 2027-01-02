@@ -1,6 +1,6 @@
 // Drives one match on screen: movement, HUD, interactions, overlays and sound.
-import type { GameEvent, Phase, TaskInst, View } from '../shared/types';
-import { ABILITY_RANGE, BOMB_RADIUS, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../shared/constants';
+import type { GameEvent, HideFx, Phase, TaskInst, View } from '../shared/types';
+import { ABILITY_RANGE, BOMB_RADIUS, FLASH_RANGE, HAUNT_RANGE, REPORT_RANGE, USE_RANGE, VENT_RANGE } from '../shared/constants';
 import { roleDef } from '../shared/roles';
 import { BUTTON, FIX_STATIONS, TILE, VENTS, WORLD_H, WORLD_W, roomAt, roomName, station, taskType, vent, type FixStation } from '../shared/map';
 import { Nav } from '../shared/nav';
@@ -239,7 +239,7 @@ export class Play {
     const me = v.you;
     const armed = me.role === 'imp' || me.perk === 'wolf' || me.perk === 'sheriff';
     // a vanished phantom cannot strike
-    if (!armed || !me.alive || me.vent || (me.perk === 'phantom' && me.abilityLeft > 0)) return null;
+    if (!armed || !me.alive || me.vent || ((me.perk === 'phantom' || me.perk === 'shade') && me.abilityLeft > 0) || (v.hide?.dazed ?? 0) > 0) return null;
     let best: number | null = null, bd: number = me.killRange;
     for (const p of v.players) {
       if (p.id === me.id || !p.visible || !p.alive || (me.role === 'imp' && p.imp) || p.left || p.faded || !this.inLight(p.x, p.y)) continue;
@@ -268,14 +268,14 @@ export class Play {
   /** Does the role have a button at all, and is this the moment to show it? */
   private abilityShown(v: View) {
     const me = v.you;
-    if (v.hide || !me.perk || !roleDef(me.perk).button) return false;
-    // the guardian angel only works once they are gone, everybody else while alive
-    return me.perk === 'angel' ? !me.alive : me.alive;
+    if (!me.perk || !roleDef(me.perk).button) return false;
+    // the guardian angel and the poltergeist only work once they are gone, everybody else while alive
+    return me.perk === 'angel' || me.perk === 'poltergeist' ? !me.alive : me.alive;
   }
 
   private canRevert(v: View) {
     const me = v.you;
-    return me.abilityLeft > 0 && (me.perk === 'shifter' || me.perk === 'phantom');
+    return me.abilityLeft > 0 && (me.perk === 'shifter' || me.perk === 'phantom' || me.perk === 'crate' || me.perk === 'shade');
   }
 
   private abilityReady(v: View) {
@@ -285,6 +285,15 @@ export class Play {
     if (me.vent || me.abilityCd > 0 || me.abilityLeft > 0) return false;
     const def = roleDef(me.perk!);
     if (def.charges && me.charges <= 0) return false;
+    const hd = v.hide;
+    if (hd) {
+      if (me.role === 'imp' && (hd.headStart > 0 || hd.dazed > 0)) return false;
+      // these two need the seeker close by
+      if (me.perk === 'flash' || me.perk === 'poltergeist') {
+        const s = v.players.find((p) => p.id === hd.seeker);
+        return !!s && s.visible && !s.faded && Math.hypot(s.x - this.x, s.y - this.y) <= (me.perk === 'flash' ? FLASH_RANGE : HAUNT_RANGE) - 6;
+      }
+    }
     return def.aim === 'self' || def.aim === 'pick' || this.abilityTarget(v) !== null;
   }
 
@@ -342,7 +351,8 @@ export class Play {
     }
     const target = this.abilityTarget(v);
     this.session.act(target === null ? { t: 'ability' } : { t: 'ability', target });
-    audio.ability(v.you.perk!);
+    // the hide and seek roles announce themselves once they have actually worked
+    if (!v.hide) audio.ability(v.you.perk!);
   }
 
   private closePicker() { this.picker?.remove(); this.picker = null; }
@@ -538,11 +548,36 @@ export class Play {
         window.setTimeout(() => chip.remove(), 1300);
         break;
       }
+      case 'hidefx': {
+        const near = e.fx === 'noise' || e.fx === 'sonar' || e.fx === 'sonarWarn' ? 1 : Math.max(0, 1 - dist(e.x, e.y) / 800);
+        if (near > 0) audio.trick(e.fx, near);
+        this.hideEffect(v, e.fx, e.x, e.y);
+        break;
+      }
       case 'final':
         this.finalFor = 4;
         audio.sabotage();
         this.renderer.shake(10);
         break;
+    }
+  }
+
+  /** What a hide and seek role just did, as far as we are allowed to notice it. */
+  private hideEffect(v: View, fx: HideFx, x: number, y: number) {
+    const r = this.renderer, seeking = v.you.role === 'imp', mine = Math.hypot(x - this.x, y - this.y) < 60;
+    switch (fx) {
+      case 'crate': r.burst(x, y - 16, '#d9a45b', 14, 80); toast(t('nowCrate')); break;
+      case 'burst': r.burst(x, y - 30, '#bdf3ff', 30, 150); r.ring(x, y - 10, '#bdf3ff', 70); break;
+      case 'decoy': if (v.you.perk === 'ventriloquist') toast(t('voiceThrown')); else r.burst(x, y - 30, '#7ee8a8', 20, 90); break;
+      case 'flash': r.burst(x, y - 34, '#fffbe0', 40, 260, 'spark'); r.ring(x, y - 20, '#fffbe0', 190); if (seeking || mine) r.flash('#ffffff', seeking ? 1 : 0.5); break;
+      case 'noise': r.ring(x, y, '#ffb347', 90); toast(t('heard', { r: roomName(roomAt(x, y), prefs.lang) })); break;
+      case 'saved': r.burst(x, y - 30, '#ffd45e', 30, 160, 'spark'); r.ring(x, y - 20, '#ffd45e', 100); toast(t(seeking ? 'slippedSeeker' : mine ? 'slippedAway' : 'slippedSeeker')); break;
+      case 'haunt': r.burst(x, y - 30, '#b794ff', 34, 100); r.ring(x, y, '#b794ff', 110); if (seeking) toast(t('haunted')); break;
+      case 'snap': r.burst(x, y - 6, '#ff7a59', 22, 150, 'spark'); r.ring(x, y, '#ff7a59', 60); break;
+      case 'appear': r.burst(x, y - 30, '#9aa4c8', 28, 110); break;
+      case 'sonarWarn': r.ring(this.x, this.y, '#7df3ff', 160); break;
+      case 'sonar': r.ring(x, y, '#7df3ff', 900); break;
+      case 'fooled': toast(t('fooled')); break;
     }
   }
 
@@ -672,7 +707,7 @@ export class Play {
     this.look(v, dt);
     const push = this.input.axis();
     const axis = this.fps ? this.fps.steer(push) : push;
-    const held = !!v.hide && v.you.role === 'imp' && v.hide.headStart > 0;
+    const held = !!v.hide && ((v.you.role === 'imp' && v.hide.headStart > 0) || v.hide.rooted > 0);
     const can = v.phase === 'play' && !this.game && !this.menuEl && !this.map && !v.you.vent && !held;
     if (this.picker && (!v.you.alive || v.you.perk !== 'shifter')) this.closePicker();
     this.moving = can && (axis.x !== 0 || axis.y !== 0);
@@ -736,8 +771,10 @@ export class Play {
     this.el.classList.toggle('seeking', !!hd && v.you.role === 'imp');
     this.clock.hidden = !hd || !playing;
     const seeking = v.you.role === 'imp';
-    const held = !!hd && playing && seeking && hd.headStart > 0;
+    const dazed = !!hd && playing && seeking && hd.dazed > 0;
+    const held = !!hd && playing && seeking && (hd.headStart > 0 || dazed);
     this.blindfold.hidden = !held;
+    this.blindfold.classList.toggle('dazed', dazed);
     const near = hd && playing && v.you.alive ? hd.danger : 0;
     const tier = String(near > 0.75 ? 3 : near > 0.45 ? 2 : near > 0.12 ? 1 : 0);
     if (this.dangerEl.dataset.level !== tier) this.dangerEl.dataset.level = tier;
@@ -754,12 +791,19 @@ export class Play {
     this.finalFor = Math.max(0, this.finalFor - dt);
 
     if (held) {
-      this.blindfold.firstElementChild!.textContent = t('letThemRun');
-      this.blindfold.lastElementChild!.textContent = String(Math.ceil(hd.headStart));
+      this.blindfold.firstElementChild!.textContent = t(dazed ? 'dazed' : 'letThemRun');
+      this.blindfold.lastElementChild!.textContent = String(Math.ceil(dazed ? hd.dazed : hd.headStart));
+    }
+    // warnings take the place the sabotage banner has in classic matches
+    const warn = hd.stuck > 0 ? `${t('snared')} ${Math.ceil(hd.stuck)}s` : hd.sonar > 0 && v.you.alive ? t(seeking ? 'echoSeeker' : 'echoHider') : '';
+    this.banner.hidden = !warn;
+    if (warn) {
+      this.banner.className = 'banner critical';
+      if (this.banner.textContent !== warn) this.banner.textContent = warn;
     }
     const left = Math.ceil(hd.timeLeft);
     this.clockTime.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    const hiders = v.players.filter((p) => p.id !== hd.seeker && p.alive && !p.left).length;
+    const hiders = v.players.filter((p) => p.id !== hd.seeker && p.alive && !p.left && !p.copy).length;
     this.clockSub.textContent = hd.headStart > 0 ? t(seeking ? 'youStartIn' : 'seekerIn', { n: Math.ceil(hd.headStart) })
       : this.finalFor > 0 ? `${t('finalHunt')} ${t(seeking ? 'finalSeeker' : 'finalHider')}`
       : hd.final ? `${t('finalHunt')} ${t('hidersLeft', { n: hiders })}` : t('hidersLeft', { n: hiders });
@@ -787,7 +831,7 @@ export class Play {
         this.meterFace.replaceChildren(portrait(seeker.color, 26, 'angry', false, seeker.look));
       }
     }
-    const list = v.players.filter((p) => p.id !== hd.seeker && !p.left);
+    const list = v.players.filter((p) => p.id !== hd.seeker && !p.left && !p.copy);
     const sig = list.map((p) => `${p.id}${p.alive ? '' : 'x'}${p.color}.${p.look}`).join();
     if (sig !== this.hiderSig) {
       this.hiderSig = sig;
@@ -856,7 +900,7 @@ export class Play {
     const sk = this.actions.ability;
     if (skill) {
       if (sk.el.dataset.role !== skill.id) { sk.el.dataset.role = skill.id; sk.icon.textContent = skill.icon; }
-      const text = this.canRevert(v) ? t(me.perk === 'shifter' ? 'revert' : 'reappear') : `${skill.button![lang()]}${skill.charges ? ` (${me.charges})` : ''}`;
+      const text = this.canRevert(v) ? t(me.perk === 'shifter' ? 'revert' : me.perk === 'crate' ? 'stepOut' : 'reappear') : `${skill.button![lang()]}${skill.charges ? ` (${me.charges})` : ''}`;
       if (sk.label.textContent !== text) { sk.label.textContent = text; sk.label.classList.toggle('long', text.length > 8); sk.el.setAttribute('aria-label', text); }
     }
     set('ability', !!skill, this.abilityReady(v), me.abilityLeft > 0 ? me.abilityLeft : me.abilityCd);
@@ -900,6 +944,7 @@ export class Play {
     const beacons: NonNullable<Frame['beacons']> = [];
     for (const q of v.hide?.pings ?? []) beacons.push({ x: q.x, y: q.y, color: '#ff4d5e' });
     for (const q of v.alerts) beacons.push({ x: q.x, y: q.y, color: '#ffb000' });
+    for (const q of v.hide?.noises ?? []) beacons.push({ x: q.x, y: q.y, color: '#ffb347' });
     if (v.you.track) beacons.push({ x: v.you.track.x, y: v.you.track.y, color: '#4fd8ff' });
     const frame: Frame = {
       view: this.lightedView(v), aim: this.lit ? this.aim : null, selfX: this.x, selfY: this.y, selfMoving: this.moving, selfFacing: this.facing,

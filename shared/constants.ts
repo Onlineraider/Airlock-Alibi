@@ -1,5 +1,5 @@
 import type { Lang, Settings, Personality } from './types';
-import { cleanRoles } from './roles';
+import { cleanRoles, HIDE_PRESETS } from './roles';
 
 export const PLAYER_RADIUS = 15;
 export const BASE_SPEED = 205;          // world units per second
@@ -64,6 +64,21 @@ export function colorName(c: number, lang: Lang): string {
 
 export const PERSONALITIES: Personality[] = ['aggressive', 'quiet', 'logical', 'nervous', 'veteran', 'manipulator', 'friendly'];
 
+// the special roles of hide and seek
+export const CRATE_BUMP = 34;       // a seeker walking this close bursts a crate
+export const FLASH_RANGE = 190;
+export const FLASH_TIME = 2;
+export const CATCH_DAZE = 1.6;      // after grabbing a double
+export const SLIP_DAZE = 0.8;       // after a cat with nine lives got away
+export const HAUNT_RANGE = 180;
+export const HAUNT_SLOW = 0.75;
+export const TRAP_LIMIT = 4;
+export const TRAP_RADIUS = 30;
+export const TRAP_SIGHT = 140;      // hiders spot a snare this close
+export const TRAP_TIME = 4;
+export const TRACK_TIME = 10;       // how long footprints can be sniffed
+export const SONAR_WARN = 1.5;      // time to freeze before an echo
+
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'classic',
   view: '2d',
@@ -108,6 +123,7 @@ export const DEFAULT_SETTINGS: Settings = {
   roles: {},
   maxNeutrals: 1,
   abilityCooldown: 1,
+  hideRoles: HIDE_PRESETS.find((p) => p.id === 'mix')!.roles,
 };
 
 /** Clamp untrusted settings into legal ranges. */
@@ -162,6 +178,7 @@ export function sanitizeSettings(input: Partial<Settings> | null | undefined, ba
   s.botsReplaceLeavers = flag(input.botsReplaceLeavers, s.botsReplaceLeavers);
   s.isPublic = flag(input.isPublic, s.isPublic);
   s.roles = input.roles === undefined ? s.roles : cleanRoles(input.roles, s.roles);
+  s.hideRoles = input.hideRoles === undefined ? s.hideRoles : cleanRoles(input.hideRoles, s.hideRoles, true);
   s.maxNeutrals = int(input.maxNeutrals, 0, 3, s.maxNeutrals);
   s.abilityCooldown = num(input.abilityCooldown, 0.5, 2, s.abilityCooldown);
   return s;

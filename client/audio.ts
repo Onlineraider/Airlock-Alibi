@@ -490,6 +490,28 @@ export class AudioEngine implements Synth {
     else [67, 74].forEach((n, k) => this.tone({ f: midi(n), d: 0.14, g: 0.1 * g, type: 'triangle', t: t + k * 0.08, rev: 0.4 }));
   }
 
+  /** The sounds of the hide and seek roles. */
+  trick(kind: 'crate' | 'burst' | 'decoy' | 'flash' | 'noise' | 'saved' | 'haunt' | 'trap' | 'snap' | 'sonarWarn' | 'sonar' | 'stalk' | 'appear' | 'sniff' | 'fooled', near = 1) {
+    const t = this.now(), g = near;
+    switch (kind) {
+      case 'crate': this.noise({ d: 0.12, g: 0.22 * g, f: 420, q: 2, t }); this.tone({ f: 170, to: 90, d: 0.12, g: 0.2 * g, type: 'square', lp: 700, t: t + 0.05 }); break;
+      case 'burst': this.noise({ d: 0.28, g: 0.3 * g, f: 1100, to: 200, t, rev: 0.4 }); break;
+      case 'decoy': [79, 74, 83].forEach((n, k) => this.tone({ f: midi(n), d: 0.12, g: 0.08 * g, type: 'triangle', t: t + k * 0.04, rev: 0.7 })); break;
+      case 'flash': this.noise({ d: 0.5, g: 0.34 * g, f: 6000, to: 1500, type: 'highpass', t, rev: 0.6 }); this.tone({ f: 2600, to: 3400, d: 0.6, g: 0.07 * g, t, rev: 0.8 }); break;
+      case 'noise': this.noise({ d: 0.09, g: 0.28 * g, f: 320, q: 2, t }); this.noise({ d: 0.09, g: 0.22 * g, f: 280, q: 2, t: t + 0.17, rev: 0.5 }); break;
+      case 'saved': [67, 74, 81, 86].forEach((n, k) => this.tone({ f: midi(n), d: 0.2, g: 0.11 * g, type: 'square', lp: 2400, t: t + k * 0.05, rev: 0.5 })); break;
+      case 'haunt': this.tone({ f: 330, to: 140, d: 1.1, a: 0.25, g: 0.13 * g, t, rev: 1 }); this.tone({ f: 341, to: 150, d: 1.1, a: 0.25, g: 0.11 * g, type: 'triangle', t, rev: 1 }); break;
+      case 'trap': this.tone({ f: 900, to: 500, d: 0.06, g: 0.12 * g, type: 'square', lp: 2500, t }); break;
+      case 'snap': this.noise({ d: 0.07, g: 0.4 * g, f: 2800, type: 'highpass', t }); this.tone({ f: 620, to: 210, d: 0.22, g: 0.24 * g, type: 'square', lp: 1800, t, rev: 0.4 }); break;
+      case 'sonarWarn': this.tone({ f: 300, to: 1100, d: 1.4, a: 0.1, g: 0.09 * g, t, rev: 0.6 }); break;
+      case 'sonar': for (let k = 0; k < 3; k++) this.tone({ f: 1320, d: 0.25, g: 0.14 * g / (k + 1), t: t + k * 0.22, rev: 0.9 }); break;
+      case 'stalk': this.noise({ d: 0.9, a: 0.4, g: 0.12 * g, f: 1800, to: 200, q: 3, t, rev: 0.9 }); break;
+      case 'appear': this.noise({ d: 0.35, a: 0.05, g: 0.2 * g, f: 300, to: 2200, q: 3, t, rev: 0.6 }); break;
+      case 'sniff': for (let k = 0; k < 3; k++) this.noise({ d: 0.1, a: 0.04, g: 0.16 * g, f: 1700, to: 2600, q: 2, t: t + k * 0.16 }); break;
+      case 'fooled': this.tone({ f: 260, to: 120, d: 0.45, g: 0.18 * g, type: 'sawtooth', lp: 900, t }); break;
+    }
+  }
+
   intel() { const t = this.now(); [81, 88, 93].forEach((n, k) => this.tone({ f: midi(n), d: 0.3, g: 0.08, t: t + k * 0.09, rev: 0.8 })); }
 
   shield() { const t = this.now(); this.tone({ f: 900, to: 1900, d: 0.3, g: 0.14, type: 'triangle', t, rev: 0.7 }); this.noise({ d: 0.25, g: 0.14, f: 5000, type: 'highpass', t }); }

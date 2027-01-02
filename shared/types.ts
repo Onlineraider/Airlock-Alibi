@@ -61,6 +61,7 @@ export interface Settings {
   roles: RoleRules;         // which special roles can turn up
   maxNeutrals: number;
   abilityCooldown: number;  // multiplier for special abilities
+  hideRoles: RoleRules;     // the special roles of hide and seek
 }
 
 export interface PlayerSpec {
@@ -204,6 +205,7 @@ export type GameEvent =
   | { type: 'over'; winner: Winner; why: string }
   | { type: 'ability'; who: number; role: RoleId; x: number; y: number; on: boolean }   // for those who see it happen
   | { type: 'intel'; intel: Intel }
+  | { type: 'hidefx'; fx: HideFx; x: number; y: number }       // hide and seek roles, only for those who may notice
   | { type: 'blocked'; victim: number; x: number; y: number }
   | { type: 'boom'; x: number; y: number }
   | { type: 'alert'; x: number; y: number }               // a siren went off
@@ -212,6 +214,8 @@ export type GameEvent =
   | { type: 'final' };                                 // hide and seek: the final hunt begins
 
 /** Extra state of a hide-and-seek round, as one viewer may know it. */
+export type HideFx = 'crate' | 'burst' | 'decoy' | 'flash' | 'noise' | 'saved' | 'haunt' | 'trap' | 'snap' | 'sonarWarn' | 'sonar' | 'stalk' | 'appear' | 'sniff' | 'fooled';
+
 export interface HideView {
   seeker: number;
   timeLeft: number;
@@ -222,12 +226,23 @@ export interface HideView {
   meter: boolean;         // the host allows a danger meter
   ventUses: number;
   ventLeft: number;       // seconds you can still stay inside
-  pings: { x: number; y: number }[];   // seeker only, during the final hunt
+  pings: { x: number; y: number }[];   // seeker only, during the final hunt or after an echo
+  seekerRole: RoleId | null;           // everybody knows what they are up against
+  rooted: number;                      // seconds you cannot walk (trapped, dazed)
+  dazed: number;                       // seeker: seconds of not seeing anything
+  stuck: number;                       // hider: seconds in a snare
+  slowed: boolean;                     // seeker: a poltergeist is at work
+  sonar: number;                       // seconds until an echo goes out, 0 = none coming
+  crates: { x: number; y: number; own: boolean }[];   // hiders who are pretending to be cargo
+  traps: { x: number; y: number }[];   // the snares you know of
+  tracks: { x: number; y: number; age: number }[];    // seeker sniffing: footprints, age 0..1
+  noises: { x: number; y: number }[];  // seeker only: something was heard there
 }
 
 /** Player as seen by one particular viewer. Position fields are only present if visible. */
 export interface PlayerView {
   id: number;
+  copy?: boolean;          // an illusionist's double, not a player
   name: string;
   color: number;
   look?: number;

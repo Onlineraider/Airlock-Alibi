@@ -2,13 +2,16 @@
 // A player without a role is plain crew or a plain saboteur. Only ever append
 // ids: the host's choice is stored under these names.
 
-export type Team = 'crew' | 'imp' | 'neutral' | 'extra';
+/** 'hider' and 'seeker' roles exist in hide and seek only, the others in classic matches only. */
+export type Team = 'crew' | 'imp' | 'neutral' | 'extra' | 'hider' | 'seeker';
 
 export type RoleId =
   | 'mechanic' | 'medic' | 'sheriff' | 'detective' | 'tracker' | 'scientist' | 'siren' | 'mayor' | 'seer' | 'angel' | 'snitch' | 'lighter' | 'sprinter' | 'bait'
   | 'shifter' | 'phantom' | 'vampire' | 'cleaner' | 'camo' | 'bomber' | 'gagger' | 'bounty'
   | 'jester' | 'hangman' | 'survivor' | 'wolf'
-  | 'lovers';
+  | 'lovers'
+  | 'crate' | 'decoy' | 'flash' | 'ventriloquist' | 'ninelives' | 'poltergeist' | 'clockmaker'
+  | 'trapper' | 'hound' | 'sonar' | 'shade';
 
 /** What the role's extra button works on. 'kill' roles use the zap button instead. */
 export type Aim = 'player' | 'body' | 'self' | 'pick' | 'kill';
@@ -28,7 +31,7 @@ export interface RoleDef {
   charges?: number;       // uses per match
 }
 
-const CREW = '#4fd8ff', IMP = '#ff5a6a', NEUTRAL = '#c9a2ff', EXTRA = '#ff8fd0';
+const CREW = '#4fd8ff', IMP = '#ff5a6a', NEUTRAL = '#c9a2ff', EXTRA = '#ff8fd0', HIDER = '#7ee8a8', SEEKER = '#ff7a59';
 
 export const ROLES: RoleDef[] = [
   // crew
@@ -89,9 +92,36 @@ export const ROLES: RoleDef[] = [
   // on top of any role
   { id: 'lovers', team: 'extra', icon: '❤', color: EXTRA, en: 'Lovers', de: 'Liebespaar',
     about: ['Two people are bound together. If one dies, so does the other. Both alive among the last three: you win.', 'Zwei gehören zusammen. Stirbt einer, stirbt auch der andere. Unter den letzten drei gewinnt ihr zu zweit.'] },
+  // hide and seek: hiders
+  { id: 'crate', team: 'hider', icon: '📦', color: HIDER, en: 'Cargo crate', de: 'Frachtkiste',
+    about: ['Turn into a crate. Moving ends it, and so does a seeker who walks into you.', 'Werde zur Kiste. Bewegst du dich, ist es vorbei, auch wenn der Sucher dagegenläuft.'], button: ['Crate', 'Kiste'], aim: 'self', cooldown: 20, duration: 10 },
+  { id: 'decoy', team: 'hider', icon: '👯', color: HIDER, en: 'Illusionist', de: 'Illusionist',
+    about: ['Send a double of yourself running the way you are facing. A seeker who catches it is dazed.', 'Schick ein Doppel von dir in deine Blickrichtung los. Fängt der Sucher es, ist er benommen.'], button: ['Double', 'Doppel'], aim: 'self', cooldown: 28, duration: 7 },
+  { id: 'flash', team: 'hider', icon: '⚡', color: HIDER, en: 'Flasher', de: 'Blitzer',
+    about: ['Blind a nearby seeker for two seconds. Once per round.', 'Blende den Sucher in deiner Nähe für zwei Sekunden. Einmal pro Runde.'], button: ['Flash', 'Blitz'], aim: 'self', charges: 1 },
+  { id: 'ventriloquist', team: 'hider', icon: '📣', color: HIDER, en: 'Ventriloquist', de: 'Bauchredner',
+    about: ['Throw your voice: the seeker hears someone far away from you.', 'Verstell deine Stimme: Der Sucher hört jemanden, weit weg von dir.'], button: ['Throw voice', 'Rufen'], aim: 'self', cooldown: 22 },
+  { id: 'ninelives', team: 'hider', icon: '🐈', color: HIDER, en: 'Nine lives', de: 'Neun Leben',
+    about: ['Before the final hunt, the first catch slips off you. Run!', 'Vor der Endjagd rutscht der erste Fang an dir ab. Lauf!'], duration: 2, charges: 1 },
+  { id: 'poltergeist', team: 'hider', icon: '👻', color: HIDER, en: 'Poltergeist', de: 'Poltergeist',
+    about: ['Once you are caught, haunt the seeker from close by to slow them down.', 'Bist du gefangen, spuk den Sucher aus der Nähe an. Dann wird er langsam.'], button: ['Haunt', 'Spuken'], aim: 'self', cooldown: 35, duration: 3, charges: 2 },
+  { id: 'clockmaker', team: 'hider', icon: '⏳', color: HIDER, en: 'Clockmaker', de: 'Uhrmacher',
+    about: ['Your tasks take twice as much off the clock.', 'Deine Aufgaben verkürzen die Zeit doppelt so stark.'] },
+  // hide and seek: the seeker
+  { id: 'trapper', team: 'seeker', icon: '🪤', color: SEEKER, en: 'Trapper', de: 'Fallensteller',
+    about: ['Lay up to four snares. Whoever steps into one is stuck, and you hear it.', 'Leg bis zu vier Fallen. Wer hineintritt, hängt fest, und du hörst es.'], button: ['Trap', 'Falle'], aim: 'self', cooldown: 10 },
+  { id: 'hound', team: 'seeker', icon: '🐾', color: SEEKER, en: 'Bloodhound', de: 'Spürnase',
+    about: ['Sniff out where the others have just been walking.', 'Wittere, wo die anderen gerade entlanggelaufen sind.'], button: ['Sniff', 'Wittern'], aim: 'self', cooldown: 28, duration: 5 },
+  { id: 'sonar', team: 'seeker', icon: '📡', color: SEEKER, en: 'Sonar', de: 'Echolot',
+    about: ['A ping finds everyone who is moving. They are warned first: whoever freezes stays hidden.', 'Ein Echo findet alle, die sich bewegen. Sie werden vorher gewarnt: Wer stillhält, bleibt unentdeckt.'], button: ['Ping', 'Echo'], aim: 'self', cooldown: 20 },
+  { id: 'shade', team: 'seeker', icon: '🌘', color: SEEKER, en: 'Shade', de: 'Schatten',
+    about: ['Stalk unseen and silent: no heartbeat warns them. You have to reappear to catch.', 'Schleich unsichtbar und lautlos, kein Herzklopfen warnt sie. Zum Fangen musst du auftauchen.'], button: ['Stalk', 'Schleichen'], aim: 'self', cooldown: 20, duration: 7 },
 ];
 
+export const isHideRole = (r: RoleDef) => r.team === 'hider' || r.team === 'seeker';
 export const ROLE_IDS: RoleId[] = ROLES.map((r) => r.id);
+const CLASSIC_IDS = ROLES.filter((r) => !isHideRole(r)).map((r) => r.id);
+const HIDE_IDS = ROLES.filter(isHideRole).map((r) => r.id);
 const byId = new Map(ROLES.map((r) => [r.id, r]));
 export const roleDef = (id: RoleId) => byId.get(id)!;
 
@@ -99,14 +129,18 @@ export const roleDef = (id: RoleId) => byId.get(id)!;
 export type RoleRule = [count: number, chance: number];
 export type RoleRules = Partial<Record<RoleId, RoleRule>>;
 
+/** How many of one role a match can have. */
+export const maxCount = (r: RoleDef) => (r.id === 'lovers' || r.team === 'neutral' || r.team === 'seeker' ? 1 : 3);
+
 /** Clamp whatever a client sends into something the game can use. */
-export function cleanRoles(input: unknown, base: RoleRules = {}): RoleRules {
+export function cleanRoles(input: unknown, base: RoleRules = {}, hide = false): RoleRules {
   if (!input || typeof input !== 'object') return { ...base };
   const out: RoleRules = {};
   for (const r of ROLES) {
+    if (isHideRole(r) !== hide) continue;
     const v = (input as Record<string, unknown>)[r.id];
     if (!Array.isArray(v)) continue;
-    const max = r.id === 'lovers' || r.team === 'neutral' ? 1 : 3;
+    const max = maxCount(r);
     const count = Math.round(Math.max(0, Math.min(max, Number(v[0]) || 0)));
     const chance = Math.round(Math.max(10, Math.min(100, Number(v[1]) || 100)));
     if (count) out[r.id] = [count, chance];
@@ -121,5 +155,12 @@ export const ROLE_PRESETS: { id: string; en: string; de: string; roles: RoleRule
   { id: 'none', en: 'No roles', de: 'Ohne Rollen', roles: {}, neutrals: 0 },
   { id: 'station', en: 'Well rounded', de: 'Ausgewogen', roles: all(['mechanic', 'medic', 'detective', 'tracker', 'scientist', 'siren', 'angel', 'shifter', 'phantom']), neutrals: 0 },
   { id: 'drama', en: 'Drama', de: 'Drama', roles: { ...all(['sheriff', 'seer', 'mayor', 'snitch', 'jester', 'hangman', 'vampire', 'gagger']), ...all(['lovers'], 70) }, neutrals: 2 },
-  { id: 'chaos', en: 'Everything at once', de: 'Alles auf einmal', roles: all(ROLE_IDS, 60), neutrals: 3 },
+  { id: 'chaos', en: 'Everything at once', de: 'Alles auf einmal', roles: all(CLASSIC_IDS, 60), neutrals: 3 },
+];
+
+/** Mixes for hide and seek. There is one seeker, so one of the seeker roles that come up is drawn. */
+export const HIDE_PRESETS: { id: string; en: string; de: string; roles: RoleRules }[] = [
+  { id: 'none', en: 'No roles', de: 'Ohne Rollen', roles: {} },
+  { id: 'mix', en: 'Mixed', de: 'Gemischt', roles: { ...all(['crate', 'decoy', 'flash', 'ventriloquist', 'poltergeist'], 60), ...all(['ninelives', 'clockmaker'], 40), ...all(['trapper', 'hound', 'sonar', 'shade']) } },
+  { id: 'chaos', en: 'Everything at once', de: 'Alles auf einmal', roles: all(HIDE_IDS) },
 ];

@@ -21,8 +21,8 @@ import { LocalSession, NetSession, fetchLobbies, makeCode } from './session';
 import { Play } from './play';
 import { clearMutes } from './ui/meeting';
 import { button, h, portrait, segmented, stepper, toast } from './ui/dom';
-import { TEAM_KEY, openRules, roleName, rolePresetField, rulesSummary } from './ui/rules';
-import { ROLES, type RoleId, type Team } from '../shared/roles';
+import { TEAM_KEY, openRules, roleName, rolePresetField, rulesSummary, hidePresetField } from './ui/rules';
+import { ROLES, isHideRole, roleDef, type RoleId, type Team } from '../shared/roles';
 import { nativeApp, startHosting, stopHosting, type LanInfo } from './lanhost';
 import { check as checkForUpdate, startUpdater, updateNotice, versionButton } from './update';
 
@@ -336,10 +336,12 @@ let rolePref: RolePref = 'random';
 let wish: RoleId | '' = '';
 
 /** Singleplayer: ask for a particular role. */
-function wishField() {
+function wishField(hide: boolean) {
+  // a wish from the other mode does not carry over
+  if (wish && isHideRole(roleDef(wish)) !== hide) wish = '';
   const select = h('select', { 'aria-label': t('wish'), onchange: () => { wish = select.value as RoleId | ''; } },
     h('option', { value: '' }, t('anyRole')),
-    ...(['crew', 'imp', 'neutral', 'extra'] as Team[]).map((team) => h('optgroup', { label: t(TEAM_KEY[team]) },
+    ...((hide ? ['hider', 'seeker'] : ['crew', 'imp', 'neutral', 'extra']) as Team[]).map((team) => h('optgroup', { label: t(TEAM_KEY[team]) },
       ...ROLES.filter((r) => r.team === team).map((r) => h('option', { value: r.id }, `${r.icon} ${roleName(r)}`)))));
   select.value = wish;
   return h('label', { class: 'field' }, h('span', {}, t('wish')), select);
@@ -367,8 +369,8 @@ function setup() {
         h('div', {},
           segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
           segmented<RolePref>(t('role'), [['random', t('random')], ['crew', hide ? t('roleHider') : t('crew')], ['imp', hide ? t('roleSeeker') : t('imp')]], rolePref, (v) => (rolePref = v)),
-          hide ? null : rolePresetField(s, (p) => { set(p); setup(); }),
-          hide ? null : wishField()))],
+          (hide ? hidePresetField : rolePresetField)(s, (p) => { set(p); setup(); }),
+          wishField(hide)))],
       foot: [
         button(t('allRules'), () => {
           openRules({ settings: singleSettings(), set, online: false, open: sheet });
@@ -385,8 +387,8 @@ const myName = () => prefs.name || (prefs.lang === 'de' ? 'Du' : 'You');
 
 function quickPlay() {
   // view and roles are the ones you last hosted with
-  const { view, roles, maxNeutrals } = singleSettings();
-  startLocal(sanitizeSettings({ botCount: 7, impostors: 2, difficulty: 'normal', view, roles, maxNeutrals }), 'random');
+  const { view, roles, maxNeutrals, hideRoles } = singleSettings();
+  startLocal(sanitizeSettings({ botCount: 7, impostors: 2, difficulty: 'normal', view, roles, maxNeutrals, hideRoles }), 'random');
 }
 
 function enterMatch(create: () => Play) {
@@ -414,7 +416,7 @@ function leaveMatch() {
 
 function startLocal(s: Settings, pref: RolePref, wanted?: RoleId) {
   enterMatch(() => {
-    const session = new LocalSession({ name: myName(), color: prefs.color, look: prefs.look, rolePref: pref, wish: s.mode === 'hide' ? undefined : wanted, settings: s, lang: prefs.lang });
+    const session = new LocalSession({ name: myName(), color: prefs.color, look: prefs.look, rolePref: pref, wish: wanted, settings: s, lang: prefs.lang });
     return new Play(playRoot, session, renderer, input, {
       quit: () => transition(() => { leaveMatch(); title(); }),
       again: () => startLocal(s, pref, wanted),
@@ -688,7 +690,7 @@ function lobby(session: NetSession, state: LobbyState) {
         hosting || onLan() ? null : segmented(t('visibility'), [[false, t('private')], [true, t('public')]], s.isPublic, (v) => set({ isPublic: v })),
         s.mode === 'hide' ? null : segmented(t('impostors'), [[1, '1'], [2, '2'], [3, '3']], s.impostors, (v) => set({ impostors: v })),
         segmented<Difficulty>(t('difficulty'), [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]], s.difficulty, (v) => set({ difficulty: v })),
-        s.mode === 'hide' ? null : rolePresetField(s, set),
+        (s.mode === 'hide' ? hidePresetField : rolePresetField)(s, set),
         button(t('allRules'), () => openRules({ settings: s, set, online: true, open: sheet }), 'key small wide-key'),
       ]
       : [h('ul', { class: 'summary' }, ...rulesSummary(s).map(([k, v]) => h('li', {}, h('span', {}, k), h('b', {}, String(v)))))];

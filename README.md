@@ -31,9 +31,30 @@ Bis zu **15 Figuren** in 15 Farben spielen in einer Runde, mit bis zu 3 Saboteur
 - In der Schlussjagd (voreingestellt die letzten 30 Sekunden) wird der Sucher schneller und sieht regelmäßig kurz, wo die Verstecker sind. Die Musik zieht an.
 - Wähle den Modus im Einzelspieler oder als Host in der Lobby. Der Sucher hat es in kleinen Runden leichter: In Bot-Partien auf „Normal“ gewannen die Verstecker zu fünft etwa jede zweite Runde, zu zwölft etwa neun von zehn. Ist dir der Sucher zu harmlos, erhöhe sein Tempo oder wähle „Schwer“.
 
-## Spezialrollen
+## Rollen im Versteckspiel
 
-Spezialrollen gibt es im klassischen Modus. Ohne Einstellung spielt man wie gewohnt nur Crew gegen Saboteure. Wer die Runde erstellt, wählt unter **Rollen** eine fertige Mischung (**Ausgewogen**, **Drama**, **Alles auf einmal**) oder stellt unter **Alle Regeln → Rollen** jede Rolle einzeln ein: wie oft sie vorkommen darf und mit welcher Wahrscheinlichkeit. Deine Rolle und was sie kann, steht im Spiel oben links. Rollen mit eigenem Knopf benutzen ihn mit der Taste **G**.
+Auch das Versteckspiel hat eigene Rollen. Voreingestellt ist die Mischung **Gemischt**; unter **Rollen** lässt sie sich abschalten, auf **Alles auf einmal** stellen oder unter **Alle Regeln → Rollen** einzeln einstellen. Höchstens jeder zweite Verstecker bekommt eine Rolle. Der Sucher bekommt eine der Sucher-Rollen, und die Verstecker erfahren zu Beginn, welche es ist.
+
+| Verstecker | Fähigkeit |
+|---|---|
+| Frachtkiste | wird zur Kiste; Bewegen beendet es, ebenso ein Sucher, der dagegenläuft |
+| Illusionist | schickt ein Doppel los; wer es fängt, ist kurz benommen |
+| Blitzer | blendet einmal den Sucher in der Nähe |
+| Bauchredner | der Sucher hört etwas weit weg |
+| Neun Leben | der erste Fang vor der Schlussjagd rutscht ab |
+| Poltergeist | bremst als Geist zweimal den Sucher |
+| Uhrmacher | Aufgaben verkürzen die Zeit doppelt |
+
+| Sucher | Fähigkeit |
+|---|---|
+| Fallensteller | legt bis zu vier Fallen; wer hineintritt, hängt fest |
+| Spürnase | sieht kurz die frischen Fußspuren |
+| Echolot | findet alle, die sich bewegen; vorher gibt es eine Warnung |
+| Schatten | ist kurz unsichtbar und lautlos, muss zum Fangen auftauchen |
+
+## Spezialrollen im klassischen Modus
+
+Diese Rollen gibt es im klassischen Modus. Ohne Einstellung spielt man wie gewohnt nur Crew gegen Saboteure. Wer die Runde erstellt, wählt unter **Rollen** eine fertige Mischung (**Ausgewogen**, **Drama**, **Alles auf einmal**) oder stellt unter **Alle Regeln → Rollen** jede Rolle einzeln ein: wie oft sie vorkommen darf und mit welcher Wahrscheinlichkeit. Deine Rolle und was sie kann, steht im Spiel oben links. Rollen mit eigenem Knopf benutzen ihn mit der Taste **G**.
 
 | Crew | Fähigkeit |
 |---|---|
@@ -74,7 +95,7 @@ Dazu kann es ein **Liebespaar** geben: Stirbt einer, stirbt auch der andere; unt
 
 ## Regeln für den Host
 
-**Alle Regeln** (beim Einzelspieler-Einrichten und in der Lobby) hat Reiter für Allgemeines, Rollen, Saboteure, Aufgaben und Sitzungen, beim Versteckspiel für Allgemeines, Sucher und Aufgaben.
+**Alle Regeln** (beim Einzelspieler-Einrichten und in der Lobby) hat Reiter für Allgemeines, Rollen, Saboteure, Aufgaben und Sitzungen, beim Versteckspiel für Allgemeines, Versteckspiel, Rollen und Aufgaben.
 
 - **Vorlagen:** Standard, Gemütlich, Hardcore, Chaos, Große Runde (15)
 - **Allgemein:** Lobbygröße 4 bis 15, Lauftempo, Sichtweiten, Zeitlimit

@@ -1,7 +1,7 @@
 // The host's rule book: tabs of settings, ready-made sets and the role list.
 // Shared between the singleplayer setup and the multiplayer lobby.
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../../shared/constants';
-import { ROLES, ROLE_PRESETS, type RoleDef, type RoleId, type Team } from '../../shared/roles';
+import { HIDE_PRESETS, ROLES, ROLE_PRESETS, isHideRole, maxCount, type RoleDef, type RoleId, type RoleRules, type Team } from '../../shared/roles';
 import type { Settings } from '../../shared/types';
 import { prefs } from '../prefs';
 import { t, type Key } from '../i18n';
@@ -11,15 +11,27 @@ type Set = (p: Partial<Settings>) => void;
 
 export const lang = () => (prefs.lang === 'de' ? 1 : 0);
 export const roleName = (r: RoleDef) => (lang() ? r.de : r.en);
-export const TEAM_KEY: Record<Team, Key> = { crew: 'team_crew', imp: 'team_imp', neutral: 'team_neutral', extra: 'team_extra' };
+export const TEAM_KEY: Record<Team, Key> = { crew: 'team_crew', imp: 'team_imp', neutral: 'team_neutral', extra: 'team_extra', hider: 'team_hider', seeker: 'team_seeker' };
 
 const sec = (v: number) => `${v}s`;
 const times = (v: number) => `${v}×`;
 const onOff = (): [boolean, string][] => [[true, t('on')], [false, t('off')]];
 
+const same = (a: RoleRules, b: RoleRules) => ROLES.every((r) => String(a[r.id] ?? '') === String(b[r.id] ?? ''));
+
+/** The same for hide and seek, which has roles of its own. */
+export function hidePresetField(s: Settings, set: Set) {
+  const now = HIDE_PRESETS.find((p) => same(s.hideRoles ?? {}, p.roles))?.id ?? 'custom';
+  const options: [string, string][] = HIDE_PRESETS.map((p) => [p.id, lang() ? p.de : p.en]);
+  if (now === 'custom') options.push(['custom', t('custom')]);
+  return segmented<string>(t('rolesLabel'), options, now, (id) => {
+    const p = HIDE_PRESETS.find((q) => q.id === id);
+    if (p) set({ hideRoles: p.roles });
+  });
+}
+
 /** Which ready-made role mix is switched on, if any. */
 export function rolePresetOf(s: Settings): string {
-  const same = (a: Settings['roles'], b: Settings['roles']) => ROLES.every((r) => String(a[r.id] ?? '') === String(b[r.id] ?? ''));
   return ROLE_PRESETS.find((p) => same(s.roles ?? {}, p.roles) && (!Object.keys(p.roles).length || p.neutrals === s.maxNeutrals))?.id ?? 'custom';
 }
 
@@ -35,7 +47,8 @@ export function rolePresetField(s: Settings, set: Set) {
 
 /** The roles that are switched on, as one line of text. */
 export function activeRoles(s: Settings): string {
-  const names = ROLES.filter((r) => s.roles?.[r.id]).map((r) => `${roleName(r)}${s.roles[r.id]![0] > 1 ? ` ×${s.roles[r.id]![0]}` : ''}`);
+  const rules = (s.mode === 'hide' ? s.hideRoles : s.roles) ?? {};
+  const names = ROLES.filter((r) => rules[r.id]).map((r) => `${roleName(r)}${rules[r.id]![0] > 1 ? ` ×${rules[r.id]![0]}` : ''}`);
   return names.length ? names.join(', ') : t('off');
 }
 
@@ -45,7 +58,7 @@ export function rulesSummary(s: Settings): [string, string | number][] {
   const tasks = s.commonTasks + s.longTasks + s.shortTasks;
   if (s.mode === 'hide') {
     return [[t('gameMode'), t('modeHide')], view, [t('difficulty'), t(s.difficulty)], [t('hideTime'), sec(s.hideTime)], [t('headStart'), sec(s.headStart)],
-      [t('seekerSpeed'), times(s.seekerSpeed)], [t('hideVents'), s.hideVents], [t('tasks'), tasks]];
+      [t('seekerSpeed'), times(s.seekerSpeed)], [t('hideVents'), s.hideVents], [t('tasks'), tasks], [t('rolesLabel'), activeRoles(s)]];
   }
   return [[t('gameMode'), t('modeClassic')], view, [t('impostors'), s.impostors], [t('difficulty'), t(s.difficulty)], [t('killcd'), sec(s.killCooldown)],
     [t('tasks'), tasks], [t('discuss'), sec(s.discussionTime)], [t('votetime'), sec(s.votingTime)], [t('confirm'), t(s.confirmEjects ? 'on' : 'off')], [t('rolesLabel'), activeRoles(s)]];
@@ -55,7 +68,7 @@ export function rulesSummary(s: Settings): [string, string | number][] {
 const RULE_KEYS = [
   'playerSpeed', 'crewVision', 'impVision', 'killCooldown', 'killDistance', 'commonTasks', 'longTasks', 'shortTasks', 'taskBar', 'visualTasks',
   'discussionTime', 'votingTime', 'anonymousVotes', 'emergencyMeetings', 'emergencyCooldown', 'confirmEjects', 'sabotage', 'vents', 'matchLimit',
-  'abilityCooldown', 'hideTime', 'hideVents', 'hideVentTime', 'headStart', 'finalHunt', 'seekerSpeed', 'finalSpeed', 'catchCooldown', 'pingEvery', 'dangerMeter', 'taskCut',
+  'abilityCooldown', 'hideTime', 'hideVents', 'hideVentTime', 'headStart', 'finalHunt', 'seekerSpeed', 'finalSpeed', 'catchCooldown', 'pingEvery', 'dangerMeter', 'taskCut', 'hideRoles',
 ] as const;
 
 const standard = () => Object.fromEntries(RULE_KEYS.map((k) => [k, DEFAULT_SETTINGS[k]])) as Partial<Settings>;
@@ -65,7 +78,7 @@ const PRESETS: { id: Key; rules: () => Partial<Settings> }[] = [
   { id: 'preset_standard', rules: standard },
   { id: 'preset_relaxed', rules: () => ({ ...standard(), killCooldown: 45, shortTasks: 2, longTasks: 1, discussionTime: 30, votingTime: 150, emergencyMeetings: 2, seekerSpeed: 0.9, hideVents: 4 }) },
   { id: 'preset_hardcore', rules: () => ({ ...standard(), confirmEjects: false, anonymousVotes: true, taskBar: 'meetings', visualTasks: false, killCooldown: 20, killDistance: 'short', crewVision: 0.75, impVision: 1.25, discussionTime: 10, votingTime: 45, dangerMeter: false, seekerSpeed: 1.15, hideVents: 1, pingEvery: 6 }) },
-  { id: 'preset_chaos', rules: () => ({ ...standard(), killCooldown: 15, killDistance: 'long', playerSpeed: 1.25, emergencyMeetings: 2, abilityCooldown: 0.5, hideVents: 4, roles: preset('chaos').roles, maxNeutrals: preset('chaos').neutrals }) },
+  { id: 'preset_chaos', rules: () => ({ ...standard(), killCooldown: 15, killDistance: 'long', playerSpeed: 1.25, emergencyMeetings: 2, abilityCooldown: 0.5, hideVents: 4, roles: preset('chaos').roles, maxNeutrals: preset('chaos').neutrals, hideRoles: HIDE_PRESETS.find((p) => p.id === 'chaos')!.roles }) },
   { id: 'preset_big', rules: () => ({ ...standard(), maxPlayers: 15, botCount: 14, impostors: 3, killCooldown: 25 }) },
 ];
 
@@ -146,20 +159,21 @@ export function openRules({ settings, set, online, open }: RulesHost) {
   ];
 
   const roleCard = (r: RoleDef) => {
-    const max = r.id === 'lovers' || r.team === 'neutral' ? 1 : 3;
-    const [count, chance] = cur.roles[r.id] ?? [0, 100];
+    const max = maxCount(r);
+    const key = isHideRole(r) ? 'hideRoles' : 'roles';
+    const [count, chance] = cur[key][r.id] ?? [0, 100];
     const put = (n: number, c: number) => {
-      const roles = { ...cur.roles };
+      const roles = { ...cur[key] };
       if (n) roles[r.id] = [n, c];
       else delete roles[r.id as RoleId];
-      change({ roles });
+      change({ [key]: roles });
     };
     const card = h('div', { class: `role-card${count ? ' on' : ''}` },
       h('i', { class: 'role-icon', 'aria-hidden': 'true' }, r.icon),
       h('div', { class: 'role-text' }, h('b', {}, roleName(r)), h('small', {}, r.about[lang()])),
       h('div', { class: 'role-dials' },
-        stepper(t('roleCount'), count, 0, max, 1, (v) => { put(v, cur.roles[r.id]?.[1] ?? 100); card.classList.toggle('on', v > 0); }),
-        stepper(t('roleChance'), chance, 10, 100, 10, (v) => { const n = cur.roles[r.id]?.[0]; if (n) put(n, v); }, (v) => `${v}%`)));
+        stepper(t('roleCount'), count, 0, max, 1, (v) => { put(v, cur[key][r.id]?.[1] ?? 100); card.classList.toggle('on', v > 0); }),
+        stepper(t('roleChance'), chance, 10, 100, 10, (v) => { const n = cur[key][r.id]?.[0]; if (n) put(n, v); }, (v) => `${v}%`)));
     card.style.setProperty('--c', r.color);
     return card;
   };
@@ -171,10 +185,18 @@ export function openRules({ settings, set, online, open }: RulesHost) {
       h('h3', {}, t(TEAM_KEY[team])),
       h('div', { class: 'role-list' }, ...ROLES.filter((r) => r.team === team).map(roleCard)))),
   ];
+  const hideRoles = () => [
+    hidePresetField(cur, redraw),
+    step('abilityCooldown', 'abilityCooldown', 0.5, 2, 0.25, times),
+    ...(['hider', 'seeker'] as Team[]).map((team) => h('section', {},
+      h('h3', {}, t(TEAM_KEY[team])),
+      hint(team === 'seeker' ? 'seekerRoleHint' : 'hiderRoleHint'),
+      h('div', { class: 'role-list' }, ...ROLES.filter((r) => r.team === team).map(roleCard)))),
+  ];
 
   const paint = () => {
     const tabs: [Key, () => (Node | null)[]][] = cur.mode === 'hide'
-      ? [['tab_general', general], ['tab_seeker', seeker], ['tab_tasks', tasks]]
+      ? [['tab_general', general], ['tab_seeker', seeker], ['tab_roles', hideRoles], ['tab_tasks', tasks]]
       : [['tab_general', general], ['tab_roles', roles], ['tab_impostors', saboteurs], ['tab_tasks', tasks], ['tab_meetings', meetings]];
     const now = tabs.find(([id]) => id === tab) ?? tabs[0];
     box.replaceChildren(
