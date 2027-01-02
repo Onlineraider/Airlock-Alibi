@@ -4,6 +4,12 @@
 /** `scope` is the CSS selector of the layer on top. Returns a list of problems. */
 export async function audit(page, scope = '#screen') {
   await page.waitForTimeout(450); // let entry animations finish
+  // a busy machine starts them late: also wait until every one that ends has ended
+  await page.evaluate((selector) => {
+    const running = document.querySelector(selector)?.getAnimations({ subtree: true }) ?? [];
+    const ending = running.filter((a) => a.effect.getComputedTiming().endTime !== Infinity);
+    return Promise.race([Promise.allSettled(ending.map((a) => a.finished)), new Promise((done) => setTimeout(done, 5000))]);
+  }, scope);
   return page.evaluate((selector) => {
     const root = document.querySelector(selector);
     if (!root) return [`nothing matches ${selector}`];
