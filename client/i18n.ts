@@ -151,6 +151,7 @@ const S = {
   lanNone: ['No network found. Join a Wi-Fi or switch on your hotspot.', 'Kein Netzwerk gefunden. Verbinde dich mit einem WLAN oder schalte deinen Hotspot ein.'],
   lanAgain: ['Search again', 'Neu suchen'],
   copied: ['Link copied', 'Link kopiert'],
+  codeCopied: ['Room code copied', 'Raumcode kopiert'],
   addBot: ['Add bot', 'Bot hinzufügen'],
   fillBots: ['Fill with bots', 'Mit Bots füllen'],
   remove: ['Remove', 'Entfernen'],

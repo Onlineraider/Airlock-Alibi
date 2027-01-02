@@ -578,23 +578,29 @@ function joinLan(text: string) {
   multiplayer();
 }
 
+// On itch.io the game runs in a frame on their file server. That address is shared
+// with other people's games and changes with every upload.
+const onItch = /(^|\.)(itch\.zone|itch\.io|hwcdn\.net)$/.test(location.hostname);
+
 /** The address under which others can open this lobby, if there is one. */
 function inviteLink(code: string): string {
   if (hosting) return hosting.addresses.length ? `http://${hosting.addresses[0]}:${hosting.port}/?room=${code}` : '';
   if (lanServer) return `${lanServer.replace(/^ws/, 'http')}/?room=${code}`;
-  if (!nativeApp()) return `${location.origin}${location.pathname}?room=${code}`;
-  // inside the app this page has no public address of its own
+  if (!nativeApp() && !onItch) return `${location.origin}${location.pathname}?room=${code}`;
+  // inside the app and on itch.io this page has no lasting address of its own
   const site = window.AIRLOCK_CONFIG?.site?.trim();
   return site ? `${/^https?:/.test(site) ? '' : 'https://'}${site}?room=${code}` : '';
 }
 
 function invite(code: string) {
-  const link = inviteLink(code);
+  let link = inviteLink(code);
   const host = nativeApp();
   if (host) { host.invite([t('inviteText', { c: code }), link].filter(Boolean).join(' ')); return; }
+  const done = t(link ? 'copied' : 'codeCopied');
+  link ||= code;   // without an address the code alone gets them in
   // pages served over plain http (a WLAN server) have no clipboard access
   const byHand = () => void window.prompt(t('copyThis'), link);
-  if (navigator.clipboard) void navigator.clipboard.writeText(link).then(() => toast(t('copied')), byHand);
+  if (navigator.clipboard) void navigator.clipboard.writeText(link).then(() => toast(done), byHand);
   else byHand();
 }
 
@@ -784,7 +790,7 @@ if (joinCode.length === 5) {
 }
 requestAnimationFrame(frame);
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') void navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !onItch) void navigator.serviceWorker.register('sw.js').catch(() => {});
 
 let touched = false;
 for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => { touched = true; }, { once: true, capture: true });
